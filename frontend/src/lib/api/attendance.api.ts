@@ -2,7 +2,8 @@ import { BLOB_REQUEST } from '@/lib/api/file-transfer'
 import { apiClient } from './client'
 import type {
   AbsenceInquiryResponse, AttendanceEvent, AttendanceEventListResponse, AttendanceGeneralSettings, AttendanceGeneralSettingsPayload,
-  AttendanceSettingsPayload, ChildDailyStatusListResponse, DepartmentAttendanceSettings, EventType,
+  AttendanceSettingsPayload, ChildAttendanceHistoryResponse, ChildDailyStatusListResponse,
+  DepartmentAttendanceSettings, EventType,
   Exemption, ExemptionCreatePayload, ExemptionListResponse, ExemptionScope, ExemptionUpdatePayload,
   ManualEventPayload, PersonType, QRCodeResponse, StaffDailyStatusListResponse, StaffSchedule,
   AttendanceExportParams, UpdateEventPayload,
@@ -42,6 +43,15 @@ export const attendanceApi = {
   // ── Portail staff : « Présence » de Mon Groupe (hors RBAC) ──
   getMyGroupDaily: (params: { date: string }) =>
     apiClient.get<ChildDailyStatusListResponse>('/api/v1/attendance/daily/my-group', { params }),
+
+  // ── Historique d'un enfant (onglet de sa fiche) ──
+  // Gardé par `attendance:read` côté serveur, pas par `children:read` :
+  // l'onglet est masqué sans cette permission.
+  getChildHistory: (childId: string, params: { date_from: string; date_to: string }) =>
+    apiClient.get<ChildAttendanceHistoryResponse>(
+      `/api/v1/attendance/children/${childId}/history`,
+      { params },
+    ),
 
   getStaffDaily: (params: { date: string }) =>
     apiClient.get<StaffDailyStatusListResponse>('/api/v1/attendance/daily/staff', { params }),

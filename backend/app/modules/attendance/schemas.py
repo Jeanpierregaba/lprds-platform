@@ -264,6 +264,58 @@ class AttendanceExportRow(BaseModel):
     meal_taken:     bool | None
 
 
+# ── Historique d'un enfant (onglet de sa fiche) ──────────────────
+class ChildAttendanceHistoryDay(BaseModel):
+    """UN jour NOTABLE de l'historique d'un enfant.
+
+    ⚠️ Les journées normales n'y sont PAS : seuls `late`, `absent` et `exempt`
+    sont listés. Une année scolaire fait près de deux cents lignes « présent »
+    qui ne se lisent pas et ne s'impriment pas — et l'écran répond à la
+    question « quand cet enfant a-t-il manqué ou été en retard ? », pas
+    « donne-moi le journal ». Les compteurs du résumé, eux, portent bien la
+    période ENTIÈRE : sans eux, trois absences ne diraient pas si elles
+    tombent sur dix jours ou sur six mois.
+
+    `exempt` est dedans, et ce n'est pas un hors-sujet : sans lui, un trou
+    dispensé par l'établissement lui-même resterait inexpliqué dans la liste
+    des jours manqués — c'est la même raison qui interdit d'interroger les
+    parents d'un enfant dispensé sur son absence.
+    """
+
+    date:           date_
+    status:         str            # code : late | absent | exempt
+    arrival_time:   datetime | None
+    departure_time: datetime | None
+    late_minutes:   int | None
+
+
+class ChildAttendanceHistoryResponse(BaseModel):
+    date_from: date_
+    date_to:   date_
+    #: Fuseau de l'établissement — celui qui a décidé des retards. L'écran doit
+    #: afficher les heures dedans, pas dans celui du navigateur.
+    timezone:  str = "UTC"
+    #: Jours où l'enfant était ATTENDU : jours ouvrés, week-ends et dispenses
+    #: exclus. L'identité `expected = attended + absent` tient donc toujours,
+    #: et c'est ce qui rend le ratio affiché honnête.
+    expected_days: int
+    #: Jours avec une arrivée — en retard COMPRIS, comme le compteur
+    #: « présents » du tableau de bord, qui additionne `present` et `late`.
+    attended_days: int
+    late_days:     int
+    absent_days:   int
+    exempt_days:   int
+    total_late_minutes: int
+    #: ⚠️ Faux = le département de l'enfant n'a aucun horaire d'arrivée, donc
+    #: AUCUN retard n'est calculable (`_compute_status` rend « présent » sans
+    #: écart). Sans ce drapeau, l'écran afficherait « 0 retard » sur un enfant
+    #: qui arrive à onze heures tous les jours, et l'établissement
+    #: conclurait à une panne de la fonctionnalité plutôt qu'à un réglage
+    #: manquant.
+    schedule_configured: bool
+    items: list[ChildAttendanceHistoryDay]
+
+
 # ── Enquête d'absence (parents des absents) ─────────────────────
 class AbsentNotifiedParent(BaseModel):
     parent_name: str

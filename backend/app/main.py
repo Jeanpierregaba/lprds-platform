@@ -92,6 +92,17 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
+    # ⚠️ Un navigateur ne voit d'une réponse CROSS-ORIGIN que sept en-têtes, et
+    # `Content-Disposition` n'en fait pas partie : sans cette ligne, le nom de
+    # fichier calculé par le serveur était INVISIBLE au frontend, et les quatre
+    # chemins de téléchargement (export des présences, modèle et export des
+    # enfants, bulletin annuel du parent) retombaient TOUS sur leur nom de
+    # repli local — en silence, et quoi que `filenameFromDisposition()` ait
+    # pris soin d'aller chercher. Le parent téléchargeait « bulletin.pdf » là
+    # où le serveur annonçait « bulletin-annuel-2026-Dupont.pdf ».
+    # `allow_headers=["*"]` ne couvre pas ce cas : il porte sur les en-têtes de
+    # la REQUÊTE, pas sur ce que la réponse laisse lire.
+    expose_headers=["Content-Disposition"],
 )
 
 app.include_router(api_router, prefix="/api/v1")

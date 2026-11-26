@@ -1880,6 +1880,11 @@ PATCH /api/v1/attendance/events/{event_id}        # Rectifie l'heure d'une ligne
 GET  /api/v1/attendance/events                    # Journal (attendance:read)
 GET  /api/v1/attendance/daily/children            # ?date= &department_id= &section_id=
 GET  /api/v1/attendance/daily/staff                # ?date=
+GET  /api/v1/attendance/children/{child_id}/history  # attendance:read — ?date_from= &date_to=
+                                                  #  absences / retards / dispenses d'UN enfant
+                                                  #  (onglet de sa fiche) : jours NOTABLES seulement,
+                                                  #  compteurs sur la période entière, rabotée à
+                                                  #  aujourd'hui. Même calcul que l'export.
 GET  /PUT /api/v1/attendance/settings/departments/{department_id}   # attendance:write
 GET  /PUT /api/v1/attendance/settings/general                        # fuseau + horaires staff
 GET  /POST /api/v1/attendance/settings/exemptions                    # ?scope=&include_revoked= — attendance:write
@@ -1990,6 +1995,77 @@ Vérifié dans un vrai navigateur : 768 px à 1280, filtrage « Maternelle » pu
 « Moyenne Section » qui fait passer la modale de 4 à 3 puis 1 enfant **sans la
 refermer**, et à 375 px aucun débordement horizontal
 (`scrollWidth === clientWidth`).
+
+### L'historique d'un enfant — sur SA fiche, avec la permission des PRÉSENCES
+
+`GET /attendance/children/{child_id}/history?date_from=&date_to=` alimente
+l'onglet « Historique » de la fiche d'un enfant : ses absences, ses retards et
+ses dispenses sur une période. Demandé par l'établissement — jusque-là, savoir
+si un enfant manquait souvent exigeait d'exporter un PDF et de le lire.
+
+⚠️ **Le calcul est celui de l'EXPORT**, pas un second.
+`get_child_attendance_history` appelle `_build_export_rows` avec `child_id` et
+agrège le résultat. Les règles en jeu sont nombreuses et subtiles — journée
+LOCALE et non minuit UTC, tolérance de retard, horaire du département,
+dispense nominative **ou** de section — et un écran qui les rejouerait à sa
+façon finirait par contredire le PDF que l'établissement imprime pour la même
+période. Même raisonnement que `app/core/links.py` : la seconde copie n'a pas
+besoin d'être fausse tout de suite, il suffit qu'elle puisse diverger.
+`_ensure_range` (période inversée, plafond de 366 jours) est partagé pour la
+même raison.
+
+⚠️ **Une journée à VENIR n'est pas une absence.** `_compute_status` rend
+« absent » pour tout jour ouvré sans arrivée et ne regarde pas si ce jour est
+passé : sur un « mois en cours » demandé le 3, l'enfant serait porté absent
+pour les vingt jours ouvrés qui restent. La période est donc **rabotée à
+aujourd'hui** (heure de l'établissement), et la réponse annonce la fenêtre
+réellement COUVERTE, jamais celle qui a été demandée — l'écran le dit quand
+les deux diffèrent. C'est le contrôle décisif de ce module.
+(L'export garde le défaut sur une période future : son contrat documenté est
+de rendre l'état de la période DEMANDÉE. À reprendre si quelqu'un l'exporte
+un jour vers l'avant.)
+
+⚠️ **Seuls les jours NOTABLES sont listés** — `late`, `absent`, `exempt`. Une
+année scolaire fait près de deux cents lignes « présent » qui ne se lisent pas
+et ne s'impriment pas, et l'onglet répond à « quand cet enfant a-t-il manqué ? »,
+pas « donne-moi le journal ». Les **compteurs**, eux, portent la période
+entière : sans eux, trois absences ne diraient pas si elles tombent sur dix
+jours ou sur six mois. `exempt` est dans la liste parce qu'un trou dispensé
+par l'établissement lui-même resterait sinon inexpliqué — la même raison qui
+interdit d'interroger les parents d'un enfant dispensé sur son absence.
+
+- `expected_days = attended + absent` : week-ends et dispenses exclus, donc le
+  ratio affiché ne ment pas. `attended_days` compte les retards, comme le
+  compteur « présents » du tableau de bord.
+- ⚠️ **`schedule_configured`** dit si le département de l'enfant a un horaire
+  d'arrivée. Sans horaire, `_compute_status` rend « présent » sans écart :
+  l'écran afficherait « 0 retard » sur un enfant qui arrive à onze heures tous
+  les jours, et l'établissement conclurait à une panne plutôt qu'à un réglage
+  manquant. Le drapeau existe pour que l'écran le DISE.
+- Le plus **récent d'abord** — on ouvre cet onglet pour savoir ce qui vient de
+  se passer. L'export garde l'ordre chronologique : on y suit une période.
+
+⚠️ **Gardé par `attendance:read`, pas par `children:read`.** Ce sont des
+données de PRÉSENCE, affichées sur une fiche enfant : les faire suivre la
+permission de l'écran qui les montre serait le couplage caché que le projet
+refuse ailleurs (« `gallery:read` n'implique pas `reports:read` »), et il
+ouvrirait l'historique de pointage à tout porteur de `children:read`.
+Conséquence assumée et traitée côté écran : **l'onglet n'est pas AFFICHÉ**
+sans la permission — un onglet visible qui répond 403 est le défaut déjà
+corrigé sur la carte des médias d'un rapport et sur les paramètres de la
+bibliothèque.
+
+Le bouton « Exporter la période » réutilise `GET /attendance/export` avec
+`child_id` : l'onglet n'a pas de rendu à lui, il emprunte celui que
+l'établissement imprime déjà.
+
+`tests/e2e/test_child_attendance_history.py`, six sabotages prouvés (rabotage
+retiré, journées normales listées, dispenses comptées dans les jours attendus,
+tri chronologique, drapeau d'horaire toujours vrai, garde posée sur
+`children:read`). Vérifié dans un vrai navigateur sur des données réelles :
+compteurs cohérents (`expected = attended + absent`), retard cumulé de 85 min
+sur trois retards, dispense de deux jours affichée, journées normales absentes
+de la liste, et une borne haute au 31/12 qui ne change AUCUN compteur.
 
 ### Permissions — CINQ, et c'est un découpage voulu
 
@@ -5853,6 +5929,70 @@ parent.
 Vérifié dans un vrai navigateur, en parent et en admin, en diffusion et en
 conversation, à 375 px comme en grand : carte lisible, aucun débordement
 horizontal, PDF affiché, et le téléchargement qui ne révoque plus son blob.
+
+### Le NOM du fichier — `app/core/downloads.py`, et `expose_headers`
+
+Trois endpoints construisaient `Content-Disposition` à la main, à l'identique
+(`f'attachment; filename="{filename}"'`) : export des présences, export et
+modèle des enfants, bulletin annuel du parent. Deux défauts s'y cachaient l'un
+derrière l'autre, et c'est leur ORDRE qui compte — le premier rendait le second
+inatteignable.
+
+**1. `Content-Disposition` n'était pas exposé au CORS.** Un navigateur ne lit
+d'une réponse cross-origin que sept en-têtes, et celui-là n'en fait pas partie.
+`allow_headers=["*"]` n'y change rien : il porte sur les en-têtes de la
+REQUÊTE, pas sur ce que la réponse laisse lire. D'où `expose_headers` dans
+`app/main.py`.
+
+⚠️ **La portée réelle est le DÉVELOPPEMENT, pas la production** — vérifié, et
+contre l'intuition : `NEXT_PUBLIC_API_URL` vaut `https://lespetitsrayonsdesoleil.net`
+en production comme en préprod, c'est-à-dire **l'origine de l'application
+elle-même** (nginx sert `/api/v1` sur le même hôte). CORS ne s'y applique donc
+jamais, et les exports y ont toujours porté le nom calculé par le serveur. En
+local, en revanche, le frontend est sur `:3000` et l'API sur `:8000` : le nom
+était invisible, et tout mettre à l'épreuve localement concluait à tort que le
+mécanisme ne servait à rien. Ce qui le rend à corriger quand même : le jour où
+l'API passe sur un sous-domaine, **quatre téléchargements se renomment tout
+seuls**, sans qu'aucun test ni aucun build ne le signale.
+
+**2. Un en-tête HTTP n'est pas de l'UTF-8**, et celui-là, lui, casse EN
+PRODUCTION. Starlette encode les en-têtes en latin-1 :
+
+| Nom de fichier | Avant |
+|---|---|
+| `bulletin-annuel-2026-Dupont.pdf` | correct |
+| `…-Hervé.pdf` | octet latin-1 brut → nom illisible selon le navigateur |
+| `…-Ọlábòdé.pdf` | **`UnicodeEncodeError` → 500** |
+
+Le bulletin annuel nomme son fichier d'après le **nom de famille de l'enfant**
+(`reports.pdf.filename`) : un parent dont le nom sort du latin-1 n'a jamais pu
+télécharger le bulletin du sien. Ce n'est pas une curiosité dans l'aire
+linguistique de l'établissement. `attachment_headers()` pose donc
+`filename*=utf-8''…` (RFC 6266) dès qu'un caractère doit être encodé, et le
+`filename="…"` nu sinon — un nom ASCII garde exactement sa forme historique.
+
+⚠️ **La règle appliquée est celle de STARLETTE** (`FileResponse`), déjà en
+service sur les onze endpoints de `media_serving.py`. Les deux portes doivent
+dire la même chose, sinon un média et un export ne se téléchargeraient pas sous
+la même forme de nom — et c'est `media_serving.py` qui avait raison depuis le
+début, sans que les trois en-têtes écrits à la main n'en profitent.
+
+⚠️ **Côté client, `filenameFromDisposition()` doit lire `filename*` D'ABORD**,
+et il n'est pas entre guillemets. Ne lire que la forme entre guillemets ferait
+retomber sur le repli local **exactement pour les noms que ce mécanisme sert à
+transporter** : le correctif serveur serait annulé par le lecteur.
+
+⚠️ **Le bulletin du parent n'essayait même pas de lire l'en-tête** : il nommait
+le fichier `bulletin-<uuid>.pdf`, soit un identifiant interne dans le dossier de
+téléchargements du parent, alors que le serveur annonce un nom lisible et
+traduit. Quatrième chemin de téléchargement, le seul à n'avoir jamais appelé le
+helper — et le seul des quatre que les parents utilisent.
+
+`tests/e2e/test_download_filenames.py` verrouille les deux moitiés, et le
+contrôle du nom hors latin-1 reproduit bien la **500** d'origine quand on
+remet le `f`-string naïf. Quatre sabotages prouvés : `expose_headers` retiré,
+`f`-string naïf (→ 500), nom encodé mais sous `filename=` nu (hors RFC), et
+l'ancienne regex côté client (→ repli silencieux).
 
 ---
 

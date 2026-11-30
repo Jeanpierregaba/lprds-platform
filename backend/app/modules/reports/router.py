@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.media_serving import media_response
 
+from app.core import downloads
 from app.core.database import get_db
 from app.core.i18n import coerce_locale, t
 from app.modules.auth.dependencies import get_current_user, require_roles
@@ -371,7 +372,7 @@ async def download_my_report_pdf(
     return Response(
         content=pdf_bytes,
         media_type="application/pdf",
-        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        headers=downloads.attachment_headers(filename),
     )
 
 

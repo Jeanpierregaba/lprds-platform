@@ -47,6 +47,23 @@ export function filenameFromDisposition(
   disposition: string | undefined,
   fallback: string,
 ): string {
-  const match = /filename="([^"]+)"/.exec(disposition ?? '')
-  return match?.[1] ?? fallback
+  const header = disposition ?? ''
+
+  // ⚠️ `filename*` D'ABORD, et il n'est pas entre guillemets. Un en-tête HTTP
+  // n'est pas de l'UTF-8 : dès qu'un nom porte un accent, le serveur l'annonce
+  // en `filename*=utf-8''…` (RFC 6266, cf. `app/core/downloads.py`) et ne pose
+  // plus de `filename="…"` du tout. Ne lire que la forme entre guillemets
+  // ferait retomber sur le repli local exactement pour les noms que ce
+  // mécanisme sert à transporter — le bulletin annuel nomme son fichier
+  // d'après le nom de famille de l'enfant.
+  const extended = /filename\*=utf-8''([^;]+)/i.exec(header)
+  if (extended?.[1]) {
+    try {
+      return decodeURIComponent(extended[1].trim())
+    } catch {
+      // Pourcentage mal formé : on préfère le repli à un nom tronqué.
+    }
+  }
+
+  return /filename="([^"]+)"/.exec(header)?.[1] ?? fallback
 }

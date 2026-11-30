@@ -4,6 +4,7 @@ from datetime import date as date_
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core import downloads
 from app.core.database import get_db
 from app.core.i18n import coerce_locale, t
 from app.modules.attendance import service
@@ -14,6 +15,7 @@ from app.modules.attendance.schemas import (
     AttendanceEventResponse,
     AttendanceGeneralSettingsRequest,
     AttendanceGeneralSettingsResponse,
+    ChildAttendanceHistoryResponse,
     AttendanceSettingsRequest,
     ChildDailyStatusListResponse,
     DepartmentAttendanceSettingsResponse,
@@ -209,6 +211,37 @@ async def get_staff_daily_status(
     return await service.get_staff_daily_status(user.establishment_id, target_date, db)
 
 
+# ── Historique d'un enfant (onglet de sa fiche) ──────────────────
+#
+# ⚠️ Gardé par `attendance:read`, et non par `children:read` : ce sont des
+# données de PRÉSENCE, affichées sur la fiche d'un enfant. Les faire suivre la
+# permission de l'écran qui les montre serait le couplage caché que le projet
+# refuse ailleurs (« `gallery:read` n'implique pas `reports:read` »), et il
+# ouvrirait l'historique de pointage à tout porteur de `children:read`.
+# Conséquence assumée, et traitée côté écran : l'onglet n'est PAS affiché sans
+# cette permission — un onglet visible qui répond 403 est le défaut déjà
+# corrigé sur la carte des médias d'un rapport et sur les paramètres de la
+# bibliothèque.
+@router.get(
+    "/children/{child_id}/history",
+    response_model=ChildAttendanceHistoryResponse,
+)
+async def get_child_attendance_history(
+    child_id: uuid.UUID,
+    date_from: date_ = Query(...),
+    date_to: date_ = Query(...),
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(_read),
+) -> ChildAttendanceHistoryResponse:
+    """Absences, retards et dispenses d'un enfant sur une période (366 j max).
+
+    Ne liste que les jours NOTABLES ; les compteurs portent la période
+    entière, rabotée à aujourd'hui (cf. le service)."""
+    return await service.get_child_attendance_history(
+        user.establishment_id, child_id, date_from, date_to, db
+    )
+
+
 # ── Paramètres : horaires par département (enfants) ──────────────
 @router.get(
     "/settings/departments/{department_id}",
@@ -330,7 +363,7 @@ async def export_attendance(
     return Response(
         content=content,
         media_type=media_type,
-        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        headers=downloads.attachment_headers(filename),
     )
 
 

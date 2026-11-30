@@ -68,6 +68,43 @@ export interface StaffDailyStatusListResponse {
   items: StaffDailyStatus[]
 }
 
+/** Un jour NOTABLE de l'historique d'un enfant : seuls les retards, absences
+ *  et dispenses sont listés (les journées normales ne le sont pas — une année
+ *  scolaire fait deux cents lignes « présent » qui ne se lisent pas). */
+export interface ChildAttendanceHistoryDay {
+  date:           string
+  status:         Extract<DailyStatusValue, 'late' | 'absent' | 'exempt'>
+  arrival_time:   string | null
+  departure_time: string | null
+  late_minutes:   number | null
+}
+
+export interface ChildAttendanceHistoryResponse {
+  date_from: string
+  /** ⚠️ La fenêtre réellement COUVERTE, rabotée à aujourd'hui par le serveur —
+   *  pas celle demandée. L'écran doit afficher celle-ci, sinon il annonce une
+   *  période dont la fin n'a pas encore eu lieu. */
+  date_to:   string
+  /** Fuseau de l'établissement, celui qui a décidé des retards : les heures
+   *  s'affichent dedans (`formatTimeIn`), jamais dans celui du navigateur. */
+  timezone?: string
+  /** Jours ouvrés où l'enfant était attendu — week-ends et dispenses exclus,
+   *  donc `expected_days === attended_days + absent_days`. */
+  expected_days: number
+  /** Jours avec une arrivée, retards COMPRIS (même convention que le compteur
+   *  « présents » du tableau de bord). */
+  attended_days: number
+  late_days:     number
+  absent_days:   number
+  exempt_days:   number
+  total_late_minutes: number
+  /** Faux = le département de l'enfant n'a aucun horaire d'arrivée, donc aucun
+   *  retard n'est CALCULABLE. L'écran doit le dire : « 0 retard » sur un enfant
+   *  qui arrive à onze heures se lit comme une panne. */
+  schedule_configured: boolean
+  items: ChildAttendanceHistoryDay[]
+}
+
 export interface QRCodeResponse {
   person_type: PersonType
   matricule:   string

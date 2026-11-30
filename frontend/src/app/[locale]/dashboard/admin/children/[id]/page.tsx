@@ -39,6 +39,7 @@ import {
 } from '@/lib/utils/uploads'
 import { formatBytes } from '@/lib/utils/locale-format'
 import { ChildPhotoEditor } from '@/components/children/child-photo-editor'
+import { HistoryTab } from './history-tab'
 
 type T = (key: string) => string
 
@@ -98,6 +99,12 @@ export default function ChildDetailPage() {
   const { permissions } = useMyPermissions()
   const canWrite = user?.role === 'admin' || permissions.has('children:write')
   const canArchive = user?.role === 'admin' || permissions.has('children:archive')
+  // ⚠️ L'onglet Historique lit des données de PRÉSENCE, gardées par
+  // `attendance:read` côté serveur — pas par `children:read`, qui ouvre cette
+  // fiche. Sans la permission, l'onglet n'est pas AFFICHÉ : le proposer pour
+  // qu'il réponde 403 est le défaut déjà corrigé sur la carte des médias d'un
+  // rapport et sur les paramètres de la bibliothèque.
+  const canReadAttendance = user?.role === 'admin' || permissions.has('attendance:read')
 
   const { data: child, isLoading } = useQuery({
     queryKey: ['child', id],
@@ -183,6 +190,9 @@ export default function ChildDetailPage() {
           <TabsTrigger value="medical">{t('detail.tabs.medical')}</TabsTrigger>
           <TabsTrigger value="contacts">{t('detail.tabs.contacts', { count: child.guardians.length })}</TabsTrigger>
           <TabsTrigger value="documents">{t('detail.tabs.documents', { count: child.documents.length })}</TabsTrigger>
+          {canReadAttendance && (
+            <TabsTrigger value="history">{t('detail.tabs.history')}</TabsTrigger>
+          )}
         </TabsList>
 
         <TabsContent value="infos">
@@ -200,6 +210,11 @@ export default function ChildDetailPage() {
         <TabsContent value="documents">
           <DocumentsTab childId={id} child={child} onSaved={invalidate} canWrite={canWrite} />
         </TabsContent>
+        {canReadAttendance && (
+          <TabsContent value="history">
+            <HistoryTab child={child} />
+          </TabsContent>
+        )}
       </Tabs>
     </PageMotion>
   )

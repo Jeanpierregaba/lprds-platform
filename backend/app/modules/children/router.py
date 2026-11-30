@@ -6,6 +6,7 @@ from fastapi.responses import FileResponse, Response
 from app.core.media_serving import media_response
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core import downloads
 from app.core.database import get_db
 from app.modules.auth.models import User
 from app.modules.children import service
@@ -123,7 +124,7 @@ def _attachment_response(content: bytes, filename: str, media_type: str) -> Resp
     return Response(
         content=content,
         media_type=media_type,
-        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        headers=downloads.attachment_headers(filename),
     )
 
 

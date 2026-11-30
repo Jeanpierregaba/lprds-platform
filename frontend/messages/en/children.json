@@ -150,7 +150,8 @@
       "behavior": "Behaviour",
       "medical": "Medical",
       "contacts": "Guardians ({count})",
-      "documents": "Documents ({count})"
+      "documents": "Documents ({count})",
+      "history": "History"
     },
     "reactivateTitle": "Reactivate this record?",
     "deactivateBody": "The record will be deactivated (reversible). It is never removed — children's records are never deleted.",
@@ -213,5 +214,35 @@
     "loading": "Loading…",
     "empty": "No children in this section.",
     "open": "Photo board"
+  },
+  "history": {
+    "period": "Period",
+    "last30": "30 days",
+    "last90": "3 months",
+    "last365": "12 months",
+    "from": "From",
+    "to": "to",
+    "covered": "Period covered: up to {date} — days still to come are not counted.",
+    "expected": "Expected days",
+    "attended": "Attendances",
+    "late": "Late arrivals",
+    "absent": "Absences",
+    "exempt": "Exemptions",
+    "noSchedule": "No arrival time is configured for this child's department: lateness cannot be computed. Set it in Attendance → Settings.",
+    "noDepartment": "This child belongs to no department: lateness cannot be computed.",
+    "empty": "No absence or late arrival over this period.",
+    "date": "Date",
+    "status": "Status",
+    "arrival": "Arrival",
+    "departure": "Departure",
+    "lateColumn": "Late by",
+    "minutes": "{count} min",
+    "hoursMinutes": "{hours} h {minutes}",
+    "export": "Export this period",
+    "exporting": "Exporting...",
+    "downloaded": "{filename} downloaded.",
+    "rangeTooLong": "The period cannot exceed 366 days.",
+    "totalLateValue": "Total lateness: {value}",
+    "rangeInvalid": "The end date comes before the start date."
   }
 }

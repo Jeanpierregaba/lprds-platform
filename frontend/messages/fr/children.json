@@ -150,7 +150,8 @@
       "behavior": "Comportement",
       "medical": "Médical",
       "contacts": "Tuteurs ({count})",
-      "documents": "Documents ({count})"
+      "documents": "Documents ({count})",
+      "history": "Historique"
     },
     "reactivateTitle": "Réactiver cette fiche ?",
     "deactivateBody": "La fiche sera désactivée (réversible). Elle ne sera plus retirée définitivement — les fiches enfant ne se suppriment jamais.",
@@ -213,5 +214,35 @@
     "loading": "Chargement…",
     "empty": "Aucun enfant dans cette section.",
     "open": "Trombinoscope"
+  },
+  "history": {
+    "period": "Période",
+    "last30": "30 jours",
+    "last90": "3 mois",
+    "last365": "12 mois",
+    "from": "Du",
+    "to": "au",
+    "covered": "Période couverte : jusqu’au {date} — les jours à venir ne sont pas comptés.",
+    "expected": "Jours attendus",
+    "attended": "Présences",
+    "late": "Retards",
+    "absent": "Absences",
+    "exempt": "Dispenses",
+    "noSchedule": "Aucun horaire d’arrivée n’est configuré pour le département de cet enfant : les retards ne peuvent pas être calculés. Réglez-le dans Présences → Réglages.",
+    "noDepartment": "Cet enfant n’est rattaché à aucun département : les retards ne peuvent pas être calculés.",
+    "empty": "Aucune absence ni retard sur cette période.",
+    "date": "Date",
+    "status": "Statut",
+    "arrival": "Arrivée",
+    "departure": "Départ",
+    "lateColumn": "Retard",
+    "minutes": "{count} min",
+    "hoursMinutes": "{hours} h {minutes}",
+    "export": "Exporter la période",
+    "exporting": "Export...",
+    "downloaded": "{filename} téléchargé.",
+    "rangeTooLong": "La période ne peut pas dépasser 366 jours.",
+    "totalLateValue": "Retard cumulé : {value}",
+    "rangeInvalid": "La date de fin précède la date de début."
   }
 }

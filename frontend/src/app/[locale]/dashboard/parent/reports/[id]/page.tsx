@@ -17,7 +17,7 @@ import { AuthMedia } from '@/components/media/auth-media'
 import { AttachmentLightbox } from '@/components/media/attachment-lightbox'
 import { reportsApi } from '@/lib/api/reports.api'
 import { getApiErrorMessage } from '@/lib/utils/api-error'
-import { downloadBlob } from '@/lib/utils/download'
+import { downloadBlob, filenameFromDisposition } from '@/lib/utils/download'
 import { BackLink, PageMotion } from '@/components/dashboard/shared/page'
 import { type ReportAttachment } from '@/types/reports'
 import { ContentView } from '@/app/[locale]/dashboard/admin/reports/content-view'
@@ -55,7 +55,15 @@ export default function ParentReportDetailPage() {
 
   const downloadPdfMutation = useMutation({
     mutationFn: () => reportsApi.downloadMinePdf(id),
-    onSuccess: (res) => downloadBlob(res.data, `bulletin-${id}.pdf`),
+    // Le serveur nomme le fichier d'après l'enfant et l'année, DANS LA LANGUE
+    // du parent (`reports.pdf.filename`). Le repli ne sert que si l'en-tête
+    // manque — il portait jusqu'ici l'identifiant interne du rapport, soit un
+    // UUID dans le dossier de téléchargements du parent.
+    onSuccess: (res) =>
+      downloadBlob(
+        res.data,
+        filenameFromDisposition(res.headers['content-disposition'], `bulletin-${id}.pdf`),
+      ),
     onError: (err) => toast.error(getApiErrorMessage(err)),
   })
 

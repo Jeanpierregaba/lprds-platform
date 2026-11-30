@@ -43,6 +43,8 @@ from app.modules.attendance.schemas import (
     AttendanceExportRow,
     AttendanceGeneralSettingsRequest,
     AttendanceGeneralSettingsResponse,
+    ChildAttendanceHistoryDay,
+    ChildAttendanceHistoryResponse,
     AttendanceSettingsRequest,
     ChildDailyStatus,
     ChildDailyStatusListResponse,
@@ -845,6 +847,26 @@ _FILENAME_SCOPE = {
 }
 
 
+def _ensure_range(date_from: date_, date_to: date_) -> None:
+    """Bornes d'une période demandée — période inversée, et plafond de 366 jours.
+
+    ⚠️ Source UNIQUE pour l'export et pour l'historique d'un enfant. Les deux
+    parcourent la période jour par jour : un plafond relâché d'un côté
+    laisserait ce côté-là construire des dizaines de milliers de lignes, et
+    c'est le genre d'écart qui ne se voit qu'en production.
+    """
+    if date_to < date_from:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=t("errors.attendance.end_before_start"),
+        )
+    if (date_to - date_from).days + 1 > 366:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=t("errors.attendance.range_too_long"),
+        )
+
+
 async def get_attendance_export(
     establishment_id: uuid.UUID,
     file_format: ExportFileFormat,
@@ -864,16 +886,7 @@ async def get_attendance_export(
     `child_id` / `staff_id` restreignent l'export à UNE personne précise
     (exclusifs l'un de l'autre, 422 sinon ; 404 si hors établissement) et
     priment sur `export_scope` / département / section."""
-    if date_to < date_from:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail=t("errors.attendance.end_before_start"),
-        )
-    if (date_to - date_from).days + 1 > 366:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail=t("errors.attendance.range_too_long"),
-        )
+    _ensure_range(date_from, date_to)
 
     establishment = await db.scalar(
         select(Establishment).where(Establishment.id == establishment_id)
@@ -1133,6 +1146,106 @@ async def _events_for_range(
         filters.append(AttendanceEvent.person_type == str(PersonType.STAFF))
     result = await db.execute(select(AttendanceEvent).where(*filters))
     return list(result.scalars().all())
+
+
+# ── Historique d'un enfant (onglet de sa fiche) ──────────────────
+#: Les seuls statuts qui méritent une ligne — cf. `ChildAttendanceHistoryDay`.
+_NOTABLE_STATUSES = ("late", "absent", "exempt")
+
+
+async def get_child_attendance_history(
+    establishment_id: uuid.UUID,
+    child_id: uuid.UUID,
+    date_from: date_,
+    date_to: date_,
+    db: AsyncSession,
+) -> ChildAttendanceHistoryResponse:
+    """Absences, retards et dispenses d'UN enfant sur une période.
+
+    ⚠️ Le calcul jour par jour est celui de l'EXPORT (`_build_export_rows`
+    avec `child_id`), pas une seconde implémentation. Les règles en jeu sont
+    nombreuses et subtiles — journée locale et non minuit UTC, tolérance de
+    retard, horaire du département, dispense nominative OU de section — et un
+    écran qui les rejouerait à sa façon finirait par contredire le PDF que
+    l'établissement imprime pour la même période. C'est le même raisonnement
+    que `app/core/links.py` pour les liens des emails : la seconde copie n'a
+    pas besoin d'être fausse tout de suite, il suffit qu'elle puisse diverger.
+
+    ⚠️ La période est RABOTÉE à aujourd'hui. `_compute_status` rend « absent »
+    pour tout jour ouvré sans arrivée, et il ne regarde pas si ce jour est
+    passé : sur un « mois en cours » demandé le 3, l'enfant serait porté absent
+    pour les vingt jours ouvrés qui restent à venir. L'écran annonce donc la
+    fenêtre réellement couverte (`date_to`), jamais celle qui a été demandée —
+    un résumé qui compte des jours non advenus est pire qu'absent.
+    (L'export partage le défaut sur une période future ; il n'est pas touché
+    ici, son contrat documenté étant de rendre l'état de la période demandée.)
+    """
+    _ensure_range(date_from, date_to)
+    # 404 AVANT tout calcul, et avant même de savoir quel jour il est :
+    # un enfant d'un autre établissement n'existe pas, comme partout.
+    child = await _get_child_or_404(child_id, establishment_id, db)
+
+    today = await _local_today(establishment_id, db)
+    effective_to = min(date_to, today)
+
+    general_settings = await _get_general_settings(establishment_id, db)
+    tz = _tz_of(general_settings)
+    dept_settings = await _department_settings_map(establishment_id, db)
+    dept = dept_settings.get(child.department_id) if child.department_id else None
+    schedule_configured = dept is not None and dept.expected_arrival_time is not None
+
+    if date_from > effective_to:
+        # Période entièrement à venir : aucune journée n'a eu lieu. Un résumé
+        # à zéro est la seule réponse honnête — surtout pas des absences.
+        return ChildAttendanceHistoryResponse(
+            date_from=date_from, date_to=effective_to, timezone=str(tz),
+            expected_days=0, attended_days=0, late_days=0, absent_days=0,
+            exempt_days=0, total_late_minutes=0,
+            schedule_configured=schedule_configured, items=[],
+        )
+
+    rows = await _build_export_rows(
+        establishment_id, ExportPersonType.CHILDREN, date_from, effective_to, db,
+        child_id=child_id,
+    )
+
+    attended = sum(1 for r in rows if r.status in ("present", "late"))
+    late = sum(1 for r in rows if r.status == "late")
+    absent = sum(1 for r in rows if r.status == "absent")
+    exempt = sum(1 for r in rows if r.status == "exempt")
+    total_late = sum(r.late_minutes or 0 for r in rows if r.status == "late")
+
+    items = [
+        ChildAttendanceHistoryDay(
+            date=r.date,
+            status=r.status,
+            arrival_time=r.arrival_time,
+            departure_time=r.departure_time,
+            late_minutes=r.late_minutes,
+        )
+        for r in rows
+        if r.status in _NOTABLE_STATUSES
+    ]
+    # Le plus RÉCENT d'abord : on ouvre cet onglet pour savoir ce qui vient de
+    # se passer, pas pour relire la rentrée. L'export, lui, garde l'ordre
+    # chronologique — on y suit une période de bout en bout.
+    items.sort(key=lambda d: d.date, reverse=True)
+
+    return ChildAttendanceHistoryResponse(
+        date_from=date_from,
+        date_to=effective_to,
+        timezone=str(tz),
+        # Week-ends (`not_expected`) et dispenses exclus : l'enfant n'y était
+        # pas attendu, les compter ferait un ratio de présence faux.
+        expected_days=attended + absent,
+        attended_days=attended,
+        late_days=late,
+        absent_days=absent,
+        exempt_days=exempt,
+        total_late_minutes=total_late,
+        schedule_configured=schedule_configured,
+        items=items,
+    )
 
 
 # ── Enquête d'absence (parents des absents) ─────────────────────

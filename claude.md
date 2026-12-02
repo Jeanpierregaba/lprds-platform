@@ -5780,6 +5780,93 @@ Pousser `develop`, attendre la fin, puis merger.
 la correction : un build qui dure quarante minutes sur ce projet signale un
 problème, il ne le résout pas.
 
+### ⚠️ Le disque du VPS, et le conteneur sous PROFIL que la CI ne recrée jamais
+
+Le 02/12/2026, la préprod **et** la production ont renvoyé **502** sur tout.
+Le disque du VPS était **plein à 100 % (98 Go sur 98)** : le démon Docker a
+refusé de démarrer, les treize conteneurs sont tombés, et nginx — déjà en
+mémoire, donc seul rescapé — a servi la page d'erreur à sa place.
+
+⚠️ **Ce que le symptôme avait de trompeur.** Du côté de la production,
+l'établissement a signalé « impossible de joindre le serveur » **à la
+connexion**, pas un 502 : le service worker servait la page de connexion
+depuis son cache, et c'est l'appel à l'API qui prenait le 502. Deux
+signalements de forme différente, une seule panne. Et les deux derniers
+déploiements étaient en **succès**, ce qui écartait le pipeline : un
+déploiement raté n'aurait touché qu'un environnement.
+
+⚠️ **Ni la mémoire, ni Docker.** 204 Mo utilisés sur 4 Go, swap intacte — ce
+n'était pas l'OOM killer, le suspect que la pression mémoire documentée plus
+haut rendait pourtant naturel. Et `du /var/lib/docker` ne pèse que 4,7 Go : la
+première hypothèse (images et cache de build jamais nettoyés) était **fausse
+sur la localisation**, parce que ce Docker utilise le magasin d'images
+containerd — les couches vivent dans `/var/lib/containerd`, que `du` sur le
+dossier de Docker ne voit pas. C'est `docker system df` qui a nommé le
+coupable, pas `du`.
+
+| Poste | Taille | Cause |
+|---|---|---|
+| couche d'écriture de `lprds-prod-libretranslate-1` | **83,3 Go** | cf. ci-dessous |
+| cache de build Docker | 10,9 Go | aucun ménage après les `--build` |
+| journaux systemd | 1,8 Go | aucun plafond |
+| chacun des **douze autres** conteneurs | 1,5 à 8 Mo | — |
+
+**La cause tient à une ligne du compose : `profiles: ["translate"]`.** Un
+`docker compose up -d` de déploiement **ignore les services sous profil**, donc
+la CI n'a jamais recréé ce conteneur : il était resté tel qu'il avait été lancé
+à la main, avec le compose de ce jour-là — antérieur au volume
+`libretranslate:/home/libretranslate/.local` et au `LT_LOAD_ONLY: "fr,en"`. Il
+téléchargeait donc **tous** les couples de langues dans sa propre couche
+d'écriture au lieu de deux dans le volume, et comme le healthcheck le
+redémarrait, chaque tentative reprenait le téléchargement **en accumulant**.
+
+⚠️ C'est la troisième occurrence de la même famille de pièges que ce fichier
+documente déjà deux fois (le `worker` et le `beat` absents du compose déployé,
+puis `libretranslate` lui-même) : **un service qui existe dans le fichier ne
+tourne pas forcément comme le fichier le dit.** Les deux premières fois, le
+service ne tournait pas du tout ; ici il tournait, mais dans une version
+vieille de plusieurs correctifs. Et comme la traduction est best-effort, rien
+ne le signalait — jusqu'à ce que le disque soit plein.
+
+Le correctif sur le serveur est un geste EXPLICITE, que `git pull` ne fera
+jamais à votre place :
+
+```bash
+docker compose --profile translate up -d --force-recreate libretranslate
+```
+
+#### Les quatre gardes posées en réponse
+
+1. **Ménage à la fin des deux workflows** (`docker image prune -f` puis
+   `docker builder prune -f`). Sans `-a` et jamais `--volumes` : sans `-a`
+   seules partent les images DEVENUES orphelines, et `--volumes` effacerait les
+   bases Postgres et les médias téléversés. En `|| true`, parce qu'à ce stade le
+   déploiement est terminé et réussi — un échec du ménage ne doit pas peindre le
+   workflow en rouge et faire chercher une panne de déploiement inexistante.
+2. **Garde d'espace AVANT le build**, dans les deux workflows : moins de 8 Go
+   libres sur `/` interrompt le déploiement en le DISANT. Un build sur un disque
+   presque plein échoue de façon illisible — pip, pnpm et Next s'arrêtent chacun
+   à leur manière et aucun ne nomme l'espace disque.
+3. **`ops/docker-daemon.json`** plafonne les journaux de conteneurs (10 Mo × 3),
+   aujourd'hui sans aucune limite. ⚠️ Le plafond ne vaut que pour les conteneurs
+   créés ENSUITE, et appliquer le fichier redémarre le démon, donc tous les
+   conteneurs.
+4. **`ops/disk-guard.sh`**, par cron : au-dessus de 85 %, purge des journaux
+   systemd et du cache de build, trace dans syslog.
+
+⚠️ **`libretranslate/libretranslate` était la SEULE image du dépôt sur
+`:latest`** — épinglée en `v1.9.6`, comme tout le reste du projet.
+
+⚠️ **Aucune de ces quatre gardes ne PRÉVIENT un humain**, et c'est leur limite
+commune : elles réduisent la probabilité de la panne, elles ne la signalent pas.
+Le VPS n'a pas de MTA et une trace syslog n'atteint personne. La pièce qui
+manque reste **hors dépôt** : un moniteur externe sur
+`/health/ready` des deux environnements — l'URL qui vérifie la base ET Redis,
+là où la page d'accueil peut encore sortir d'un cache alors que l'API est à
+terre. Sans elle, le prochain incident se découvrira comme celui-ci : par un
+établissement qui ne peut plus se connecter. Mode d'emploi complet dans
+`ops/README.md`.
+
 ### CI/CD — ce que le pipeline fait, et ce qu'il ne fait pas
 
 `.github/workflows/deploy-{preprod,prod}.yml` : un push sur `develop` déploie
@@ -5790,6 +5877,18 @@ Sont donc pris en charge **sans aucune action sur le VPS** : les nouvelles
 dépendances Python (l'image est rebâtie, `pip install -r requirements/base.txt`
 rejoue), les **migrations Alembic** (l'entrypoint les applique au démarrage du
 backend), et tout nouveau service du compose racine.
+
+⚠️ **Sauf les services sous `profiles`**, et c'est la seule exception — donc
+celle qu'on oublie. `docker compose up -d` ne les touche pas : `libretranslate`
+n'a jamais été recréé par un déploiement depuis qu'il a été lancé à la main, et
+a fini par remplir le disque du VPS (cf. « Le disque du VPS, et le conteneur
+sous PROFIL que la CI ne recrée jamais »). Modifier son bloc dans le compose ne
+change RIEN en production tant que personne n'a tapé
+`docker compose --profile translate up -d --force-recreate libretranslate`.
+
+⚠️ Et depuis le 02/12/2026, les deux workflows **refusent de déployer** s'il
+reste moins de 8 Go libres sur `/`, et font le ménage des images orphelines et
+du cache de build après le `up -d`.
 
 ⚠️ **`NEXT_PUBLIC_APP_VERSION` passe par un `ARG`, jamais par `env_file`.**
 Une variable `NEXT_PUBLIC_*` est lue à la COMPILATION du bundle ; `env_file` ne

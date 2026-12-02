@@ -143,7 +143,23 @@ services:
   # l'appelle, par son nom de service. L'exposer donnerait à n'importe qui une
   # API de traduction gratuite sur votre serveur.
   libretranslate:
-    image: libretranslate/libretranslate:latest
+    # ⚠️ ÉPINGLÉ, comme toutes les dépendances du projet. Il était sur
+    # `:latest`, seule image du dépôt dans ce cas.
+    #
+    # ⚠️ ET SURTOUT : `profiles` exclut ce service d'un `docker compose up -d`
+    # de déploiement. Ce conteneur n'est donc JAMAIS recréé par la CI — il
+    # reste tel qu'il a été lancé à la main, avec le compose de ce jour-là.
+    # C'est ce qui a rempli le disque du VPS le 02/12/2026 : le conteneur de
+    # production datait d'avant le volume et le `LT_LOAD_ONLY` ci-dessous, il
+    # téléchargeait donc TOUS les couples de langues dans sa propre couche
+    # d'écriture au lieu de deux dans le volume, et chaque redémarrage
+    # reprenait le téléchargement en accumulant — 83,3 Go, contre 1,5 à 8 Mo
+    # pour chacun des douze autres conteneurs.
+    #
+    # Toute modification de ce bloc exige donc un geste EXPLICITE sur le VPS,
+    # que `git pull` ne fera pas à votre place :
+    #   docker compose --profile translate up -d --force-recreate libretranslate
+    image: libretranslate/libretranslate:v1.9.6
     profiles: ["translate"]
     restart: unless-stopped
     environment:

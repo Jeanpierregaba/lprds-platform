@@ -122,7 +122,7 @@ services:
   # `LT_LOAD_ONLY` limite le téléchargement aux deux langues du projet — sans
   # lui, l'image tire une cinquantaine de paires dont aucune ne sert.
   libretranslate:
-    image: libretranslate/libretranslate:latest
+    image: libretranslate/libretranslate:v1.9.6
     profiles: ["translate"]
     restart: unless-stopped
     environment:

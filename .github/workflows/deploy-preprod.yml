@@ -27,6 +27,23 @@ jobs:
             cd ~/apps/lprds-preprod
             git pull origin develop
 
+            # ⚠️ Garde d'espace disque, AVANT le build. Le 02/12/2026 le VPS a
+            # atteint 100 % : le démon Docker a refusé de démarrer, les treize
+            # conteneurs des deux environnements sont tombés, et nginx — déjà
+            # en mémoire, donc seul rescapé — a servi des 502 sur les deux.
+            #
+            # Un build lancé sur un disque presque plein échoue de façon
+            # illisible (pip, pnpm et Next s'arrêtent chacun à sa manière, et
+            # aucun ne nomme l'espace disque). Mieux vaut un échec qui DIT la
+            # cause, avant d'avoir touché aux conteneurs qui tournent.
+            ESPACE_LIBRE_MO="$(df -Pm / | awk 'NR==2 {print $4}')"
+            echo "Espace libre sur / : ${ESPACE_LIBRE_MO} Mo"
+            if [ "$ESPACE_LIBRE_MO" -lt 8192 ]; then
+              echo "ERREUR : moins de 8 Go libres sur /. Déploiement interrompu."
+              echo "Faire le ménage puis relancer — cf. ops/README.md"
+              exit 1
+            fi
+
             # Version du bundle frontend = SHA du commit RÉELLEMENT déployé.
             #
             # Elle doit être fournie ici, et pas dans un `.env` : une variable
@@ -37,3 +54,19 @@ jobs:
             export APP_VERSION="$(git rev-parse --short HEAD)"
             echo "Déploiement de $APP_VERSION"
             docker compose up -d --build
+
+            # Ménage, et c'est la correction de fond de la panne du 02/12/2026 :
+            # chaque `--build` laisse l'image précédente DEVENUE orpheline et
+            # ses couches de cache, et rien ne les nettoyait — 10,9 Go au
+            # moment de l'incident, pour deux environnements sur le même VPS.
+            #
+            # ⚠️ `|| true` : à ce stade le déploiement est TERMINÉ et réussi.
+            # Un échec du ménage ne doit pas peindre le workflow en rouge, ce
+            # qui ferait chercher une panne de déploiement là où il n'y en a pas.
+            #
+            # ⚠️ `image prune` SANS `-a`, et jamais `--volumes` : sans `-a`,
+            # seules partent les images devenues orphelines, jamais une image
+            # encore référencée par un conteneur. `--volumes` effacerait les
+            # bases Postgres ET les médias téléversés.
+            docker image prune -f || true
+            docker builder prune -f || true

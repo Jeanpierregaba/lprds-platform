@@ -4,6 +4,13 @@ export interface Guardian {
   first_names: string
   phone:       string
   email:       string | null
+  /** Ce tuteur a-t-il un compte de connexion sur la plateforme ?
+   *
+   * ⚠️ Un booléen, pas un identifiant : l'écran n'a qu'une question — proposer
+   * l'invitation, ou dire que le compte existe déjà. Sans ce drapeau, rien ne
+   * distingue un tuteur déjà invité d'un tuteur qui ne l'a jamais été, et on
+   * lui refabriquerait un compte. */
+  has_account: boolean
 }
 
 export interface GuardianPayload {

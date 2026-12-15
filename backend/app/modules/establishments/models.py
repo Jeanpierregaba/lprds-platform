@@ -1,5 +1,6 @@
 import uuid
 from datetime import datetime
+from enum import StrEnum
 from typing import TYPE_CHECKING
 
 from sqlalchemy import Boolean, DateTime, String, func
@@ -14,6 +15,27 @@ if TYPE_CHECKING:
 
 # Nombre maximum d'administrateurs actifs par établissement
 MAX_ADMINS_PER_ESTABLISHMENT = 3
+
+
+class SeasonalTheme(StrEnum):
+    """Thèmes de personnalisation saisonnière d'un établissement.
+
+    ⚠️ **Des CODES stables, jamais des libellés** — même règle que
+    `PermissionCode`, `Mood` ou `StaffType` : la base ne doit jamais dépendre
+    d'un texte affiché. « Noël » se traduit, `noel` non, et renommer le
+    libellé à l'écran ne demande aucune migration.
+
+    ⚠️ Stocké en **TEXTE**, pas en enum PostgreSQL (comme `staff_type`) :
+    ajouter un thème = ajouter une ligne ici et son libellé aux catalogues du
+    frontend, sans toucher au schéma. L'autogenerate d'Alembic ne détecte de
+    toute façon PAS un changement de VALEURS d'un enum PostgreSQL (cf.
+    claude.md), donc l'enum en base serait un piège pour rien.
+    """
+
+    NOEL = "noel"
+    PAQUES = "paques"
+    FIN_ANNEE = "fin_annee"
+    VACANCES = "vacances"
 
 
 class Establishment(Base):
@@ -40,6 +62,15 @@ class Establishment(Base):
     phone: Mapped[str] = mapped_column(String(20), nullable=False)
 
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+
+    # Thème saisonnier actif — NULL = apparence habituelle, et c'est le défaut.
+    #
+    # ⚠️ Une colonne sur l'établissement, pas un réglage par utilisateur : un
+    # décor de Noël est une décision de l'établissement, qui doit se voir du
+    # même coup sur le site vitrine — où le visiteur n'a aucun compte. Ce qui
+    # relève de l'individu, c'est l'ANIMATION (neige, pétales), coupée par
+    # chacun côté navigateur ; elle n'a donc rien à faire en base.
+    active_theme: Mapped[str | None] = mapped_column(String(20), nullable=True)
 
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()

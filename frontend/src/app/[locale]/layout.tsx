@@ -5,6 +5,8 @@ import { getTranslations } from 'next-intl/server'
 import { notFound } from 'next/navigation'
 import { Providers } from '../providers'
 import { PwaProvider } from '@/components/pwa/pwa-provider'
+import { SeasonalParticles } from '@/components/theming/seasonal-particles'
+import { SeasonalThemeProvider } from '@/components/theming/seasonal-provider'
 import { routing } from '@/i18n/routing'
 import '../globals.css'
 
@@ -95,8 +97,17 @@ export default async function RootLayout({
       <NextIntlClientProvider>
         <PwaProvider>
           <Providers>
-            {children}
-            <Toaster position="top-right" richColors />
+            {/* Un SEUL provider pour les trois arbres (espace connecté, site
+                vitrine, écran de connexion) : c'est lui qui pose
+                `data-season` sur `<html>`, et deux écrivains pour le même
+                attribut se seraient effacés l'un l'autre. Le décor animé est
+                monté ici pour la même raison — il est `fixed`, donc sa place
+                dans l'arbre ne change que le nombre d'endroits où l'oublier. */}
+            <SeasonalThemeProvider>
+              {children}
+              <SeasonalParticles />
+              <Toaster position="top-right" richColors />
+            </SeasonalThemeProvider>
           </Providers>
         </PwaProvider>
       </NextIntlClientProvider>

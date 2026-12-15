@@ -22,6 +22,12 @@ class GuardianResponse(BaseModel):
     phone:       str
     email:       str | None
 
+    # ⚠️ Un BOOLÉEN, et pas l'identifiant du compte : l'écran n'a qu'une
+    # question — proposer l'invitation, ou dire que le compte existe déjà.
+    # Exposer `user_id` donnerait en plus un identifiant interne dont aucun
+    # écran ne sait quoi faire, pour la même information.
+    has_account: bool = False
+
 
 # ── Personnes autorisées ────────────────────────────────────────
 class AuthorizedPersonRequest(BaseModel):

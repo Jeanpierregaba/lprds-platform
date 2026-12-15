@@ -248,6 +248,14 @@ MESSAGES: dict[str, str] = {
     "errors.organization.educatrice_not_found": "Educator not found in this establishment",
     # ── parents ───────────────────────────────────────────
     "errors.parents.children_not_found": "Child(ren) not found in this establishment: {ids}",
+    "errors.parents.guardian_not_found": "Parent/guardian not found in this establishment",
+    "errors.parents.guardian_no_email": (
+        "This parent/guardian has no email address: add one to the child's "
+        "record before opening an account for them."
+    ),
+    "errors.parents.guardian_already_invited": (
+        "This parent/guardian already has an account on the platform"
+    ),
     # ── rbac ──────────────────────────────────────────────
     "rbac.baseline.educatrice.name": "Educator (baseline)",
     "rbac.baseline.educatrice.description": (

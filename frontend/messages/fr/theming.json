@@ -1,0 +1,27 @@
+{
+  "card": {
+    "title": "Thème saisonnier",
+    "hint": "Le décor choisi s'applique à toute la plateforme : le personnel, les parents et le site public le voient.",
+    "none": "Aucun",
+    "noneHint": "Apparence habituelle, toute l'année",
+    "saved": "Thème mis à jour",
+    "scope": "Ce réglage concerne tout l'établissement."
+  },
+  "themes": {
+    "noel": "Noël",
+    "paques": "Pâques",
+    "fin_annee": "Fin d'année scolaire",
+    "vacances": "Vacances"
+  },
+  "hints": {
+    "noel": "Guirlandes lumineuses, neige et bonnet sur le logo",
+    "paques": "Œufs suspendus, pétales et oreilles de lapin",
+    "fin_annee": "Fanions, confettis et chapeau de diplômé",
+    "vacances": "Fanions colorés, bulles et chapeau de paille"
+  },
+  "motion": {
+    "title": "Animations du décor",
+    "label": "Afficher la neige, les pétales et les confettis",
+    "hint": "Réglage propre à cet appareil, et à vous seul : il ne change rien pour les autres. Si votre système demande un mouvement réduit, les animations restent coupées de toute façon."
+  }
+}

@@ -262,6 +262,8 @@ src/
 │   │   └── language-settings-card.tsx  # Même geste, en RÉGLAGE, dans les 4 espaces
 │   ├── menus/
 │   │   └── menu-translation-dialog.tsx  # Relecture FR/EN d'une semaine de menus
+│   ├── theming/                   # Thèmes saisonniers — provider (monté UNE fois),
+│   │                              #   logo décoré, guirlande, particules
 │   ├── pwa/pwa-provider.tsx       # Enregistrement SW + prompt d'installation + voile hors-ligne
 │   └── ui/                        # Composants shadcn (button, input, card, form, sonner...)
 ├── lib/
@@ -559,6 +561,7 @@ postgresql+asyncpg://adminlprds:lprds@localhost:5432/lprds_database
 
 ### Tables existantes
 - `establishments` — établissements (crèches, garderies, maternelle)
+  (porte `active_theme` : le thème saisonnier, NULL = apparence habituelle)
 - `users` — tous les utilisateurs (tous rôles confondus)
 - `permissions` — catalogue RBAC (seedé par migration, lecture seule)
 - `roles` / `role_permissions` / `user_roles` — RBAC par établissement (`roles.baseline_kind` = clé des rôles socles)
@@ -1169,6 +1172,11 @@ Certains endpoints ne passent jamais par `require_permission`, par décision :
   abonnements uniquement) — aucune permission `notifications:*` n'est
   nécessaire ; `GET /vapid-public-key` est public (clé publique uniquement).
 - **Blog public** : `/public/blog/*` sans authentification (vitrine).
+- **Thèmes saisonniers** : `GET /theming/current` est ouvert à tout compte
+  authentifié (une décoration ne se cache pas derrière une permission), et
+  `GET /public/theming/{code}` est **sans authentification** — seconde route
+  publique du projet après le blog. L'ÉCRITURE, elle, est `require_roles(ADMIN)`
+  et n'est déléguable par aucune permission.
 
 ⚠️ **L'annuaire n'est PAS un portail hors RBAC** : `/directory/*` est gardé par
 `require_any_permission` sur les permissions dont le geste a réellement besoin
@@ -1382,9 +1390,18 @@ Format : **`<CODE ÉTABLISSEMENT>-<5 caractères alphanumériques>`** — ex. `L
   **404, jamais 403** — on ne révèle pas son existence.
 - **`guardians` / `authorized_persons` au PATCH** : `None` = inchangé, une liste
   fournie **REMPLACE** l'ensemble existant (pas de fusion).
-- **Parents/tuteurs = fiches de contact**, sans compte de connexion. La colonne
-  `guardians.user_id` (nullable) est prévue pour brancher un compte le jour où le
-  portail parent arrivera — sans migration de schéma.
+- **Parents/tuteurs = fiches de contact**, sans compte de connexion — mais on
+  peut désormais en OUVRIR un depuis la fiche, et le rattachement est mémorisé
+  dans `guardians.user_id` (cf. § « Inviter un tuteur » au module Parents).
+- ⚠️ **Le `PATCH` des tuteurs REMPLACE la liste, donc détruit et recrée les
+  lignes** — et emportait avec elles ce rattachement. Il est désormais REPORTÉ
+  par l'email d'un tuteur à son remplaçant. Trouvé à l'écran, pas par
+  relecture : le tuteur portait « Compte ouvert », puis corriger un numéro de
+  téléphone le faisait repasser à « Ouvrir un compte », et l'écran proposait
+  d'ouvrir un SECOND compte à quelqu'un qui en avait déjà un. Rien ne cassait —
+  le compte existait toujours, la fiche avait seulement oublié qu'elle le
+  connaissait. Conséquence assumée : CHANGER l'email rompt le lien, et c'est
+  juste — l'ancien compte reste celui de l'ancienne adresse.
 
 ### Photo de profil — une règle d'accès qui n'existe nulle part ailleurs
 
@@ -1537,12 +1554,14 @@ n'ajoute qu'une table d'association `parent_children`.
 
 Les deux **coexistent** et ne sont pas synchronisés : un guardian déclaré sur une
 fiche n'a pas forcément de compte, et un compte parent ne crée pas de guardian.
-La colonne `guardians.user_id` (nullable) reste le point de jonction prévu pour
-le futur portail parent.
+`guardians.user_id` (nullable) est le point de jonction, désormais ÉCRIT par
+`POST /parents/from-guardian` — cf. § « Inviter un tuteur » ci-dessous.
 
 ### Endpoints
 ```
 POST   /api/v1/parents                       # Crée le compte + envoie les identifiants
+POST   /api/v1/parents/from-guardian         # Ouvre un compte à un TUTEUR d'une fiche
+                                             #   enfant {guardian_id, nickname, password}
 GET    /api/v1/parents                       # ?search= &include_inactive= &skip= &limit=
 GET    /api/v1/parents/{id}                  # Détail + enfants assignés
 PATCH  /api/v1/parents/{id}                  # Modifie tout (email inclus)
@@ -1554,7 +1573,7 @@ Pas d'endpoint DELETE : un compte se désactive via `PATCH {is_active:false}`.
 ### Permissions requises
 | Endpoint | Permission |
 |---|---|
-| `POST`, `PATCH`, `reset-password` | `parents:write` |
+| `POST`, `POST /from-guardian`, `PATCH`, `reset-password` | `parents:write` |
 | `GET`, `GET /{id}` | `parents:read` |
 
 L'admin de l'établissement a tout d'office ; le superadmin est **exclu** (403),
@@ -1567,6 +1586,120 @@ Champs saisis par le créateur : `first_name`, `last_name`, `nickname`, `phone`,
 (`welcome_parent.html`). Il s'en sert tel quel : plus aucun changement n'est
 imposé au premier login (cf. § Authentification), l'email l'y invite seulement.
 Les enfants assignés **doivent appartenir au même établissement** (404 sinon).
+
+### Inviter un tuteur — le compte se crée DEPUIS la fiche enfant
+
+Demandé par l'établissement. Les parents sont saisis à l'inscription de
+l'enfant, en fiches de contact (`guardians`) ; leur ouvrir un compte obligeait
+ensuite à rouvrir l'écran des parents et à **retaper les mêmes informations** —
+nom, prénoms, téléphone, email. Deux saisies de la même personne, donc deux
+occasions de ne pas écrire la même chose, et en pratique un geste que personne
+ne faisait : des parents restaient sans accès alors que leur fiche était
+complète.
+
+`POST /parents/from-guardian` `{guardian_id, nickname, password}`, `parents:write`.
+
+⚠️ **Le tuteur est la SOURCE : rien de son état civil n'est redemandé.** Ne
+restent que les deux choses qu'une fiche de contact ne porte pas — le
+**surnom**, qui est le nom affiché partout sur la plateforme, et le **mot de
+passe** temporaire, saisi par l'admin comme sur tous les autres chemins de
+création (un mot de passe généré par la plateforme ne traverse jamais une
+réponse HTTP, donc personne ne pourrait le faire copier).
+
+⚠️ **Gardé par `parents:write`, pas par `children:write`** : le geste crée un
+compte de CONNEXION. Un porteur de `children:write` seul saisit bien le tuteur
+mais ne lui ouvre pas un accès à la plateforme — et l'écran applique la même
+règle, sans quoi on retomberait sur le « bouton visible qui échoue » que le
+projet s'interdit ailleurs.
+
+#### ⚠️ Le second enfant d'une famille n'est pas un conflit
+
+C'est le cas le plus courant d'une crèche : les mêmes parents reviennent, donc
+l'email est déjà celui d'un compte. Un 409 « email déjà utilisé » serait exact
+et **inutilisable** — l'admin n'aurait plus qu'à aller rattacher l'enfant à la
+main sur un autre écran, sans que rien ne le lui dise.
+
+Le compte existant est donc **RATTACHÉ** au nouvel enfant, et la réponse porte
+`created: false` :
+- **aucun email, aucun changement de mot de passe** — le compte fonctionne
+  déjà, lui en renvoyer un périmerait celui que le parent utilise ;
+- **le surnom n'est pas réécrit** : « Papa Bruno » ne doit pas renommer
+  quelqu'un que l'établissement appelle déjà « Papa Awa » ;
+- **l'écran le DIT** au lieu de proposer des accès à transmettre, puisque le
+  mot de passe saisi n'a servi à rien.
+
+⚠️ **La casse de l'email ne décide de rien** : « Papa@ex.fr » sur la fiche et
+« papa@ex.fr » sur le compte sont la même boîte. En comparant strictement, la
+branche « rattacher » serait manquée et la création buterait ensuite sur
+l'unicité de l'email — un 409 pour le cas qui devait précisément en être
+dispensé.
+
+Sont en revanche de vrais conflits (409) : un email de **personnel** (on ne
+détourne pas un compte), un compte d'un **autre établissement**, et un compte
+**désactivé** — une désactivation est une décision, elle ne se défait pas par
+un geste sans rapport.
+
+#### Le rattachement est mémorisé, et `has_account` en découle
+
+Sans la trace en base, rien ne distingue un tuteur déjà invité d'un tuteur qui
+ne l'a jamais été, et on lui refabriquerait un compte. `GuardianResponse`
+expose donc `has_account` — ⚠️ **un booléen, et pas `user_id`** : l'écran n'a
+qu'une question (proposer l'invitation, ou dire que le compte existe déjà), et
+un identifiant interne de plus dans une réponse est une donnée que personne ne
+sait utiliser.
+
+⚠️ **`Guardian.user` est passée en `lazy="raise_on_sql"`.** Elle était en
+`selectin` et n'était lue par PERSONNE : chaque lecture d'une fiche enfant
+émettait un SELECT de plus par tuteur pour hydrater un compte que rien
+n'affiche. `has_account` se lit sur la colonne déjà chargée. Et `raise_on_sql`
+plutôt que `select` : mieux vaut une erreur qui NOMME la relation qu'un
+chargement paresseux interdit en async, qui part en 500 (cf. § Performance).
+
+#### Les deux écrans, et pourquoi il en faut deux
+
+- **L'assistant de création** (étape « Parents / tuteurs ») : une case à cocher
+  par tuteur, qui déplie surnom et mot de passe. Les invitations partent
+  **APRÈS** la création de l'enfant — un compte parent se rattache à un enfant
+  qui existe déjà, le serveur refusant d'ailleurs un parent sans enfant.
+- **La fiche d'un enfant** (onglet Tuteurs) : un bouton par tuteur enregistré.
+  ⚠️ C'est le plus important des deux, et c'est celui qu'on oublie : tous les
+  enfants DÉJÀ inscrits passent par là. Le projet s'est fait prendre quatre
+  fois par la même asymétrie (cf. § « Les pages de DÉTAIL n'acceptaient qu'un
+  fichier à la fois »).
+
+⚠️ **Les tuteurs créés sont retrouvés par leur EMAIL, jamais par leur
+position** : la relation `guardians` n'a aucun tri déclaré, donc rien ne
+garantit que le serveur les rende dans l'ordre de saisie — vérifié à l'écran,
+où l'ordre a effectivement changé après un enregistrement. Un rapprochement par
+index ouvrirait un compte au nom d'un tuteur avec l'email d'un autre, et
+personne ne le verrait.
+
+⚠️ **Les champs sont nommés un par un dans le payload de l'enfant, jamais
+`{...g}`** : l'objet du formulaire porte désormais le mot de passe du compte à
+ouvrir, et un spread l'aurait envoyé au module Enfants — donc dans les journaux
+d'accès d'un endpoint qui n'a rien à en faire.
+
+⚠️ **Un échec d'invitation n'arrête pas les suivantes, et il est DIT.** La
+fiche de l'enfant est déjà enregistrée : la perdre parce qu'un email a été
+refusé serait hors de proportion. C'est le raisonnement inverse de
+`_create_parent_account`, où un échec SMTP annule le compte — là, le mot de
+passe n'existe QUE dans cet email.
+
+⚠️ **Les accès s'affichent en FILE**, un message à la fois, et la navigation
+vers la fiche attend le dernier : on peut inviter les deux parents d'un coup,
+et ces mots de passe ne se réaffichent jamais. Même piège côté fiche — le
+dialogue d'invitation ne se referme qu'une fois le message lu, sinon l'appelant
+le démonte et le mot de passe part avec lui (défaut introduit puis corrigé en
+cours de route).
+
+`tests/e2e/test_guardian_invitation.py` — 14 contrôles, huit sabotages prouvés
+(casse de l'email, garde du déjà-invité, `is_active`, rattachement remplacé par
+un 409, lien jamais posé, permission `children:write`, report du lien retiré,
+report inconditionnel). Vérifié en vrai navigateur, en français et en anglais,
+à 1024 px et à 375 px : les trois validations conditionnelles s'affichent sous
+leur propre champ, le message d'accès salue par le SURNOM, le badge « Compte
+ouvert » apparaît, et un second clic sur un email déjà connu ne crée pas de
+doublon (deux comptes à l'arrivée, pas trois).
 
 ### Transmettre les accès autrement que par email — le message à copier
 
@@ -4325,6 +4458,168 @@ les trois portails (un admin y reçoit 403 avant toute validation).
 
 ---
 
+## Module Thèmes saisonniers (theming)
+
+Décor de saison appliqué à **toute** la plateforme — Noël, Pâques, fin d'année
+scolaire, vacances. Demandé par l'établissement : changer le logo, poser des
+guirlandes sur les en-têtes, la barre latérale et les boutons, avec un
+interrupteur dans les réglages de l'admin.
+
+### ⚠️ Un thème ne touche AUCUN composant
+
+C'est la décision qui rend la fonctionnalité tenable. Un thème **redéfinit les
+variables du système de design** sous les pieds des composants
+(`globals.css`, `:root[data-season="noel"]`) : un bouton reste `bg-primary`,
+la barre latérale reste `bg-accent` — seule la VALEUR change. Rien à
+rebrancher quand un écran naît, et aucun `if (theme === …)` à semer dans
+l'application.
+
+La seule chose qui s'AJOUTE est décorative et vit dans trois composants :
+l'ornement du logo, la guirlande sous un en-tête, les particules.
+
+⚠️ **Chaque thème est déclaré DEUX fois, en clair et en sombre.** L'oublier ne
+casse rien de visible pour qui développe en clair : c'est seulement un rouge
+de Noël illisible sur fond nuit, chez les utilisateurs du mode sombre — qu'on
+ne voit jamais si on ne pense pas à basculer. Vérifié à l'écran sur Pâques :
+`--primary` passe bien de `280 42% 52%` à `280 55% 68%` sous `.dark`.
+
+⚠️ **`--background` et `--foreground` ne bougent PAS.** Un décor n'a pas à
+toucher au contraste du TEXTE : c'est la seule chose que personne ne doit
+avoir à déchiffrer parce qu'on a voulu faire joli.
+
+### Endpoints
+```
+GET /api/v1/theming/current                     # tout compte authentifié
+PUT /api/v1/theming/current                     # ADMIN uniquement — {theme: "noel"|null}
+GET /api/v1/public/theming/{establishment_code} # AUCUNE authentification (vitrine)
+```
+
+### ⚠️ `require_roles(ADMIN)`, et aucune permission RBAC
+
+Comme les paramètres de la bibliothèque, et pour une raison plus forte encore :
+ce réglage change l'apparence **pour tout le monde**, personnel et parents, et
+jusque sur le site vitrine public. Ce n'est pas un geste quotidien qu'on
+délègue avec un module. Sous test, avec un rôle portant **tout** le catalogue
+de permissions : il reste en 403.
+
+La LECTURE, elle, n'est gardée par rien d'autre que l'authentification — la
+cacher derrière une permission rendrait l'interface différente selon les
+droits, ce qui n'a aucun sens pour une décoration. Elle n'expose qu'un code
+déjà visible à l'œil nu sur l'écran.
+
+Superadmin exclu (403) comme partout ; il n'a d'ailleurs pas d'établissement à
+décorer, et `GET` lui répond `null` plutôt qu'une erreur — son tableau de bord
+appelle la même route.
+
+### Stockage
+
+`establishments.active_theme` (migration `c93d7a41f6b2`) — `VARCHAR(20)`
+**nullable, sans défaut**.
+
+⚠️ **NULL se lit « apparence habituelle »**, et c'est l'état de tous les
+établissements existants. Poser un défaut non nul aurait allumé un décor chez
+tout le monde au redéploiement, sans que personne ne l'ait demandé — le même
+défaut silencieux que la reprise des exemptions et celle de `attendance:write`
+avaient dû réparer après coup.
+
+⚠️ **Du TEXTE, pas un enum PostgreSQL** (comme `staff_type`) : ajouter un thème
+ne doit pas demander de migration, et l'autogenerate ne détecte de toute façon
+pas un changement de VALEURS d'un enum. Une valeur inconnue relue en base
+(thème retiré du catalogue depuis) vaut « aucun thème » : lever ferait tomber
+le tableau de bord entier sur une donnée décorative.
+
+### Deux portées, et la carte de réglages le DIT
+
+| Réglage | Portée | Où il vit |
+|---|---|---|
+| Le THÈME | tout l'établissement, site vitrine compris | `establishments.active_theme` |
+| Les ANIMATIONS | ce visiteur, sur cet appareil | `localStorage` |
+
+Les mélanger sans le dire ferait croire à un admin qu'éteindre la neige
+l'éteint pour tout le monde ; les séparer en deux cartes ferait chercher la
+seconde. Une seule carte, deux blocs, chacun portant sa portée en toutes
+lettres.
+
+⚠️ **`prefers-reduced-motion` coupe les animations d'office**, sans que
+personne n'ait à trouver un réglage : c'est une préférence système posée par
+des personnes que le mouvement gêne réellement. L'interrupteur est pour celles
+que ça distrait seulement — une éducatrice passe huit heures par jour dans cet
+outil.
+
+### Côté frontend — un seul provider, un seul écrivain
+
+`SeasonalThemeProvider` est monté **une seule fois**, dans
+`app/[locale]/layout.tsx`. L'espace connecté, le site vitrine et l'écran de
+connexion sont trois arbres de composants différents : les décorer chacun avec
+son provider aurait donné deux écrivains pour le même attribut `data-season`
+sur `<html>`, et celui qui se démonte en dernier efface le thème de l'autre,
+au hasard de l'ordre des effets.
+
+La SOURCE se déduit de la session, elle ne se configure pas : connecté → la
+route authentifiée ; anonyme → la route publique, par
+`NEXT_PUBLIC_ESTABLISHMENT_CODE`. Se déconnecter bascule de l'une à l'autre
+sans rien à rebrancher — vérifié à l'écran, le décor survit à la déconnexion.
+
+⚠️ **Le logo décoré est UN composant** (`SeasonalLogo`) pour les **quatre**
+endroits qui l'affichaient : barre latérale, navigation mobile, en-tête du site
+vitrine, écran de connexion. Les décorer un par un, c'était quatre occasions
+d'en oublier un — et l'oublié aurait été l'écran de connexion, le seul que
+TOUT le monde voit, y compris les parents qui n'ouvrent la plateforme que trois
+fois par an.
+
+⚠️ **L'ornement est dessiné en SVG, pas livré en image.** Une image décorée est
+un fichier par thème ET par logo, donc quatre fichiers à refaire le jour où
+l'établissement change de logo — ou le jour où un second établissement déploie
+la plateforme. Le fichier de Noël fourni était d'ailleurs un **JPEG sur fond
+blanc**, donc inutilisable sur un en-tête coloré ou en mode sombre.
+
+⚠️ **Mesuré à l'écran** : à `-top-[22%]`, le bonnet sortait du haut de la
+fenêtre dans la barre latérale (bord supérieur à `y = -1,2 px`), donc coupé
+net. Un ornement qui sort franchement du cadre se fait couper soit par la
+fenêtre, soit par le premier parent en `overflow-hidden`, et personne ne le
+remarque avant de voir un demi-bonnet.
+
+⚠️ **La guirlande est une tuile SVG répétée en `repeat-x`**, posée À
+L'INTÉRIEUR de son en-tête. Un nombre fixe d'ampoules serait tassé sur mobile
+et clairsemé sur grand écran ; et un décor qui déborde sous l'en-tête passe
+par-dessus la zone de contenu, qui a son propre défilement. Le `#` des
+couleurs DOIT être encodé dans la data-URI : non échappé, il coupe l'URI et la
+guirlande disparaît en silence.
+
+⚠️ **Les particules tirent leur taille, leur dérive et leur rotation de
+VARIABLES CSS**, jamais d'un `transform` posé en ligne : les images-clés
+animent elles-mêmes `transform`, donc une valeur en ligne serait écrasée dès
+la première image et toutes les particules seraient identiques. Et leur
+position pseudo-aléatoire est **déterministe** (`Math.sin` sur l'index) —
+`Math.random()` donnerait deux dispositions pour deux rendus, donc un
+avertissement d'hydratation.
+
+### ⚠️ Ajouter un thème — quatre gestes, et trois gardes
+
+1. la valeur dans `SeasonalTheme` (`establishments/models.py`) ;
+2. la valeur dans `SEASONAL_THEMES` (`frontend/src/types/theming.ts`) ;
+3. son décor dans `SEASON_DECOR` (`lib/theming/seasons.ts`) **et** ses
+   couleurs dans `globals.css`, en clair ET en sombre ;
+4. son libellé **et** son explication dans les deux catalogues
+   (`theming.themes.*`, `theming.hints.*`).
+
+Trois gardes couvrent ces gestes, et aucune n'est humaine : le type
+`Record<SeasonalTheme, SeasonDecor>` impose le décor (3), `ENUM_GROUPS` de
+`check-messages.mjs` impose les deux libellés (4), et
+`test_seasonal_theme.py::test_les_quatre_themes_sont_les_memes_des_deux_cotes`
+compare l'enum backend au fichier RÉEL du frontend (1 ↔ 2). Les couleurs en
+mode sombre restent, elles, à la charge du relecteur.
+
+`tests/e2e/test_seasonal_theme.py` — 13 contrôles, quatre sabotages prouvés
+(garde ADMIN remplacée par une permission RBAC, casse du code établissement
+rendue stricte, filtre `is_active` retiré de la route publique, thème ajouté
+côté serveur seulement). Vérifié dans un vrai navigateur sur les quatre
+thèmes, en français et en anglais, à 1024 px et à 375 px
+(`scrollWidth === clientWidth === 375`), en clair et en sombre, connecté et
+**déconnecté** — c'est ce dernier cas qui exerce la route publique.
+
+---
+
 ## Internationalisation (FR / EN)
 
 Les établissements sont bilingues, donc les parents aussi : **toute** la
@@ -5270,6 +5565,13 @@ tests/
     │                                    #   parents, retoucher un SOUMIS puis valider
     │                                    #   publie la RETOUCHE, et les plafonds des
     │                                    #   bibliothèques sont réellement posés
+    ├── test_guardian_invitation.py       # ouvrir un compte à un tuteur DEPUIS la
+    │                                     #   fiche enfant : le second enfant d'une
+    │                                     #   famille rattache au lieu de refuser, la
+    │                                     #   casse de l'email ne crée pas de doublon,
+    │                                     #   un compte désactivé n'est pas réactivé,
+    │                                     #   et corriger la fiche ne rompt PAS le
+    │                                     #   rattachement (trouvé à l'écran)
     ├── test_nicknames.py                # le surnom est le nom affiché : exigé pour
     │                                    #   un admin, posable après coup, renvoyé par
     │                                    #   /auth/me, et l'email de bienvenue le dit
@@ -5340,7 +5642,13 @@ tests/
     │                                    #   404 inter-établissement, découpage présences
     │                                    #   (badges ≠ réglages), clé stable des rôles
     │                                    #   socles, et l'annuaire sur le cas signalé
-    └── test_schema_drift.py             # modèles ↔ schéma migré (cf. « Registre central »)
+    ├── test_schema_drift.py             # modèles ↔ schéma migré (cf. « Registre central »)
+    └── test_seasonal_theme.py           # thèmes saisonniers : le décor de l'admin
+                                         #   s'impose au personnel ET aux parents,
+                                         #   aucune permission RBAC ne le délègue,
+                                         #   la vitrine le lit SANS compte, et rien
+                                         #   ne casse sur un code inconnu ou un
+                                         #   établissement désactivé
 ```
 
 `test_core_modules_smoke.py` couvre le **golden path** des modules construits

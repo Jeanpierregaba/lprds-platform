@@ -17,6 +17,7 @@ import { Separator } from '@/components/ui/separator'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { LanguageSettingsCard } from '@/components/dashboard/language-settings-card'
 import { NotificationsSettingsCard } from '@/components/dashboard/notifications-settings-card'
+import { SeasonalThemeCard } from '@/components/dashboard/seasonal-theme-card'
 import { authApi } from '@/lib/api/auth.api'
 import { useUser } from '@/lib/stores/auth.store'
 import { getApiErrorMessage } from '@/lib/utils/api-error'
@@ -96,6 +97,12 @@ export function ProfileSettingsTab() {
       {/* Deux préférences voisines : la langue gouverne ce que les
           notifications DISENT, celle-ci gouverne si elles arrivent. */}
       <NotificationsSettingsCard />
+
+      {/* Troisième préférence d'apparence, après la langue et les
+          notifications. Elle porte DEUX portées (l'établissement pour le
+          choix du thème, l'appareil pour les animations) ; la carte le dit
+          elle-même, bloc par bloc. */}
+      <SeasonalThemeCard />
 
       <Card>
         <CardHeader>

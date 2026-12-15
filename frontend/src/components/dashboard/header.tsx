@@ -8,6 +8,7 @@ import { ThemeToggle } from './theme-toggle'
 import { MobileNav } from './mobile-nav'
 import { useUser } from '@/lib/stores/auth.store'
 import { displayInitials, displayName } from '@/lib/utils/display-name'
+import { SeasonalGarland } from '@/components/theming/seasonal-garland'
 
 export function Header() {
   const user = useUser()
@@ -16,8 +17,9 @@ export function Header() {
   if (!user) return null
 
   return (
-    <header className="flex h-14 items-center justify-between border-b border-border bg-accent px-2 sm:px-4">
+    <header className="relative flex h-14 items-center justify-between border-b border-border bg-accent px-2 sm:px-4">
       <MobileNav />
+      <SeasonalGarland />
       <div className="ml-auto flex items-center gap-2">
         <LocaleSwitcher />
         <ThemeToggle />

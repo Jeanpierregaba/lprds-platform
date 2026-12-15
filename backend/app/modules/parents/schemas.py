@@ -30,6 +30,41 @@ class ParentCreateRequest(BaseModel):
     child_ids:  list[uuid.UUID] = Field(min_length=1)
 
 
+class GuardianInviteRequest(BaseModel):
+    """Inviter un TUTEUR déjà saisi sur une fiche enfant.
+
+    Le tuteur porte déjà son état civil, son téléphone et son email : rien de
+    tout cela n'est redemandé ici — le redemander serait une seconde saisie des
+    mêmes informations, donc une occasion de les faire diverger de la fiche.
+
+    Ne restent que les deux choses qu'une fiche de tuteur ne porte pas :
+    - le **surnom**, qui est le nom AFFICHÉ partout sur la plateforme
+      (cf. claude.md) et qu'aucune fiche de contact ne connaît ;
+    - le **mot de passe** temporaire, saisi par l'admin comme sur tous les
+      autres chemins de création, pour qu'il puisse faire COPIER le message
+      d'accès (un mot de passe généré par la plateforme ne traverse jamais
+      une réponse HTTP, donc personne ne pourrait le relire).
+    """
+
+    guardian_id: uuid.UUID
+    nickname:    str = Field(min_length=1, max_length=100)
+    password:    StrongPassword
+
+
+class GuardianInviteResponse(BaseModel):
+    """⚠️ `created` dit s'il y a eu un compte NEUF, et c'est l'essentiel.
+
+    Le second enfant d'une famille arrive avec les mêmes parents : l'email est
+    alors déjà celui d'un compte existant, qu'on RATTACHE au nouvel enfant au
+    lieu de refuser. Dans ce cas rien n'a été créé, aucun email n'est parti, et
+    le mot de passe saisi n'a servi à rien — l'écran doit donc le dire au lieu
+    de proposer des accès à transmettre qui ne marcheraient pas.
+    """
+
+    created: bool
+    parent:  "ParentResponse"
+
+
 class ParentUpdateRequest(BaseModel):
     first_name: str | None = Field(default=None, min_length=1, max_length=100)
     last_name:  str | None = Field(default=None, min_length=1, max_length=100)
@@ -95,3 +130,10 @@ class ParentListItem(BaseModel):
 class ParentListResponse(BaseModel):
     total: int
     items: list[ParentListItem]
+
+
+# `GuardianInviteResponse` nomme `ParentResponse` avant sa définition : la
+# référence doit être résolue une fois le module chargé, sinon la première
+# validation lève `PydanticUndefinedAnnotation` — à l'exécution, donc en
+# production, pas au chargement.
+GuardianInviteResponse.model_rebuild()

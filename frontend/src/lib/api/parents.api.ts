@@ -1,5 +1,6 @@
 import { apiClient } from './client'
 import type {
+  GuardianInvitePayload, GuardianInviteResponse,
   Parent, ParentChildBrief, ParentCreatePayload, ParentListResponse, ParentUpdatePayload,
 } from '@/types/parents'
 
@@ -17,6 +18,15 @@ export const parentsApi = {
   get: (id: string) => apiClient.get<Parent>(`/api/v1/parents/${id}`),
 
   create: (data: ParentCreatePayload) => apiClient.post<Parent>('/api/v1/parents', data),
+
+  /** Ouvre un compte parent à un tuteur déjà saisi sur une fiche enfant.
+   *
+   * ⚠️ `created: false` dans la réponse n'est PAS un échec : l'email était
+   * déjà celui d'un compte (second enfant d'une famille), qui a été rattaché
+   * au nouvel enfant. Rien n'a été envoyé et le mot de passe saisi n'a servi
+   * à rien — l'écran doit le dire plutôt que proposer une copie d'accès. */
+  inviteGuardian: (data: GuardianInvitePayload) =>
+    apiClient.post<GuardianInviteResponse>('/api/v1/parents/from-guardian', data),
 
   update: (id: string, data: ParentUpdatePayload) =>
     apiClient.patch<Parent>(`/api/v1/parents/${id}`, data),

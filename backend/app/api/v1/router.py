@@ -16,6 +16,8 @@ from app.modules.directory.router import router as directory_router
 from app.modules.rbac.router import router as rbac_router
 from app.modules.reports.router import router as reports_router
 from app.modules.staff.router import router as staff_router
+from app.modules.theming.public_router import router as theming_public_router
+from app.modules.theming.router import router as theming_router
 
 api_router = APIRouter()
 api_router.include_router(auth_router)
@@ -35,3 +37,5 @@ api_router.include_router(menus_router)
 api_router.include_router(blog_router)
 api_router.include_router(blog_public_router)
 api_router.include_router(library_router)
+api_router.include_router(theming_router)
+api_router.include_router(theming_public_router)

@@ -272,6 +272,16 @@ MESSAGES: dict[str, str] = {
     "errors.parents.children_not_found": (
         "Enfant(s) introuvable(s) dans cet établissement : {ids}"
     ),
+    "errors.parents.guardian_not_found": (
+        "Parent/tuteur introuvable dans cet établissement"
+    ),
+    "errors.parents.guardian_no_email": (
+        "Ce parent/tuteur n'a pas d'adresse email : renseignez-la sur la fiche "
+        "de l'enfant avant de lui ouvrir un compte."
+    ),
+    "errors.parents.guardian_already_invited": (
+        "Ce parent/tuteur a déjà un compte sur la plateforme"
+    ),
     # ── rbac ──────────────────────────────────────────────
     "rbac.baseline.educatrice.name": "Éducatrice (socle)",
     "rbac.baseline.educatrice.description": (

@@ -2,7 +2,6 @@
 
 import { useTranslations } from 'next-intl'
 
-import Image from 'next/image'
 import { LogOut, Menu } from 'lucide-react'
 import { toast } from 'sonner'
 import { useState } from 'react'
@@ -13,6 +12,8 @@ import { logout } from '@/lib/auth/logout'
 import { useMessagingUnread } from '@/lib/messaging/use-messaging-unread'
 import { NavList } from './nav-list'
 import { useNavItems } from './use-nav-items'
+import { SeasonalLogo } from '@/components/theming/seasonal-logo'
+import { APP_NAME } from '@/lib/brand'
 
 export function MobileNav() {
   const t = useTranslations('common')
@@ -46,13 +47,7 @@ export function MobileNav() {
       <SheetContent side="left" className="w-72 gap-0 bg-accent p-0">
         <SheetHeader className="flex h-14 flex-row items-center border-b border-border px-4">
           <SheetTitle className="flex items-center">
-            <Image
-              src="/images/marketing/logo.png"
-              alt="Les Petits Rayons De Soleil"
-              width={148}
-              height={90}
-              className="h-9 w-auto"
-            />
+            <SeasonalLogo alt={APP_NAME} className="h-9 w-auto" />
           </SheetTitle>
         </SheetHeader>
         <NavList

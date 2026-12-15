@@ -28,7 +28,8 @@ import pwa from './pwa.json'
 import rbac from './rbac.json'
 import reports from './reports.json'
 import staff from './staff.json'
+import theming from './theming.json'
 
-export const messages = { admin, attendance, auth, blog, children, common, enums, errors, gallery, library, marketing, menus, messaging, nav, organization, parents, pwa, rbac, reports, staff } satisfies Messages
+export const messages = { admin, attendance, auth, blog, children, common, enums, errors, gallery, library, marketing, menus, messaging, nav, organization, parents, pwa, rbac, reports, staff, theming } satisfies Messages
 
 export default messages

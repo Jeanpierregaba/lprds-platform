@@ -220,8 +220,13 @@ class Guardian(Base):
     phone: Mapped[str] = mapped_column(String(20), nullable=False)
     email: Mapped[str | None] = mapped_column(String(255), nullable=True)
 
-    # Réservé au futur portail parent : permettra de rattacher cette fiche à un
-    # compte User (role=parent) sans migration de schéma.
+    # Le compte parent rattaché à cette fiche de contact, quand il existe.
+    #
+    # ⚠️ Les deux notions restent DISTINCTES (cf. claude.md) : une fiche de
+    # tuteur n'est pas un compte, et la plupart n'en ont pas. Cette colonne ne
+    # fait que mémoriser le rattachement quand l'établissement a invité ce
+    # tuteur — sans elle, rien à l'écran ne distingue un tuteur déjà invité
+    # d'un tuteur qui ne l'a jamais été, et on lui refabriquerait un compte.
     user_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("users.id", ondelete="SET NULL"),
@@ -237,7 +242,25 @@ class Guardian(Base):
     )
 
     child: Mapped["Child"] = relationship(back_populates="guardians")
-    user: Mapped["User | None"] = relationship(lazy="selectin")
+    # ⚠️ `raise_on_sql`, jamais `selectin` : PERSONNE ne lit cette relation —
+    # l'écran n'a besoin que de SAVOIR si un compte existe, ce que donne
+    # `has_account` depuis la colonne déjà chargée. En `selectin`, chaque
+    # lecture d'une fiche enfant émettait un SELECT de plus par tuteur pour
+    # hydrater un compte que rien n'affiche (cf. claude.md, § Performance,
+    # `Role.users` et `Role.establishment`). Et `raise_on_sql` plutôt que
+    # `select` : mieux vaut une erreur qui NOMME la relation qu'un chargement
+    # paresseux interdit en async, qui part en 500 (`MissingGreenlet`).
+    user: Mapped["User | None"] = relationship(lazy="raise_on_sql")
+
+    @property
+    def has_account(self) -> bool:
+        """Ce tuteur a-t-il un compte parent sur la plateforme ?
+
+        Dérivé de la colonne, jamais stocké : deux sources pour la même
+        question finiraient par se contredire. Lu par `GuardianResponse`
+        (`from_attributes`), donc sans charger la relation.
+        """
+        return self.user_id is not None
 
     def __repr__(self) -> str:
         return f"<Guardian {self.last_name} {self.first_names}>"

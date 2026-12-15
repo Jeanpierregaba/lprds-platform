@@ -14,8 +14,10 @@ from app.modules.auth.email import (
 from app.modules.auth.models import User, UserRole
 from app.modules.auth import service as auth_service
 from app.modules.auth.security import hash_password
-from app.modules.children.models import Child
+from app.modules.children.models import Child, Guardian
 from app.modules.parents.schemas import (
+    GuardianInviteRequest,
+    GuardianInviteResponse,
     ParentCreateRequest,
     ParentListItem,
     ParentListResponse,
@@ -35,43 +37,117 @@ async def create_parent(
     await _ensure_email_available(payload.email, db)
     children = await _resolve_children(payload.child_ids, establishment_id, db)
 
-    parent = User(
+    parent = await _create_parent_account(
         email=payload.email,
-        hashed_password=hash_password(payload.password),
-        role=UserRole.PARENT,
+        password=payload.password,
         first_name=payload.first_name,
         last_name=payload.last_name,
         nickname=payload.nickname,
         phone=payload.phone,
+        children=children,
         establishment_id=establishment_id,
-        # Mot de passe temporaire → changement imposé à la 1re connexion
+        db=db,
     )
-    parent.assigned_children = children
-    db.add(parent)
-    await db.flush()
-
-    # Email de bienvenue avec les identifiants. S'il échoue, le compte serait
-    # inutilisable (le parent ne connaîtrait pas son mot de passe) : on annule.
-    estab_name = parent.establishment.name if parent.establishment else ""
-    try:
-        await send_welcome_email(
-            email=parent.email,
-            first_name=parent.first_name,
-            nickname=parent.nickname,
-            role=UserRole.PARENT,
-            locale=coerce_locale(parent.locale),
-            temp_password=payload.password,
-            establishment_name=estab_name,
-        )
-    except EmailDeliveryError as exc:
-        logger.exception("Échec d'envoi du mail de bienvenue à %s", parent.email)
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail=t("errors.common.email_unavailable_account"),
-        ) from exc
-
     await db.refresh(parent)
     return ParentResponse.model_validate(parent)
+
+
+# ── Invitation d'un tuteur déjà saisi sur une fiche enfant ──────
+async def invite_guardian(
+    payload: GuardianInviteRequest,
+    establishment_id: uuid.UUID,
+    db: AsyncSession,
+) -> GuardianInviteResponse:
+    """Donne un compte de connexion au TUTEUR d'une fiche enfant.
+
+    Demandé par l'établissement : à l'inscription d'un enfant, on saisit déjà
+    ses parents en fiches de contact — il fallait ensuite rouvrir l'écran des
+    parents et tout retaper pour leur ouvrir un compte, en risquant de ne pas
+    écrire la même chose deux fois. Le tuteur est donc la SOURCE : on ne
+    redemande que ce qu'il ne porte pas (surnom, mot de passe).
+
+    ⚠️ **Le rattachement est mémorisé** (`guardians.user_id`), et c'est lui qui
+    rend le geste sûr : sans cette trace, rien à l'écran ne distingue un tuteur
+    déjà invité d'un tuteur qui ne l'a jamais été, et on lui refabriquerait un
+    second compte à la visite suivante.
+
+    ⚠️ **Le second enfant d'une famille n'est pas un conflit.** C'est le cas le
+    plus courant d'une crèche : les mêmes parents reviennent, donc l'email est
+    déjà celui d'un compte. Refuser en « email déjà utilisé » serait exact et
+    inutilisable — l'admin n'aurait plus qu'à aller rattacher l'enfant à la
+    main sur un autre écran, sans que rien ne le lui dise. Le compte existant
+    est donc RATTACHÉ au nouvel enfant, sans email ni changement de mot de
+    passe : il fonctionne déjà, et lui en renvoyer un périmerait celui que le
+    parent utilise.
+    """
+    guardian, child = await _guardian_or_404(payload.guardian_id, establishment_id, db)
+
+    if guardian.user_id is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=t("errors.parents.guardian_already_invited"),
+        )
+    if not guardian.email:
+        # Un compte s'identifie par son email : sans lui il n'y a rien à
+        # inviter. L'écran le dit AVANT de proposer le geste, mais la garde
+        # reste ici — c'est l'API qui décide, pas le formulaire.
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=t("errors.parents.guardian_no_email"),
+        )
+
+    # ⚠️ Comparaison insensible à la CASSE. Un tuteur saisi « Papa@ex.fr » et
+    # un compte créé « papa@ex.fr » sont la même boîte : en comparant
+    # strictement, la branche « rattacher » serait manquée et la création
+    # buterait ensuite sur l'unicité de l'email — un 409 pour un cas qui
+    # devait justement en être dispensé.
+    existing = await db.scalar(
+        select(User).where(func.lower(User.email) == guardian.email.lower())
+    )
+
+    if existing is not None:
+        if (
+            existing.role != UserRole.PARENT
+            or existing.establishment_id != establishment_id
+            or not existing.is_active
+        ):
+            # Compte du personnel, d'un autre établissement, ou désactivé : on
+            # ne le détourne pas, et on ne le réactive pas en passant — une
+            # désactivation est une décision, elle ne se défait pas par un
+            # geste sans rapport.
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=t("errors.common.email_exists"),
+            )
+        if child not in existing.assigned_children:
+            existing.assigned_children.append(child)
+        guardian.user_id = existing.id
+        await db.flush()
+        await db.refresh(existing)
+        return GuardianInviteResponse(
+            created=False, parent=ParentResponse.model_validate(existing)
+        )
+
+    parent = await _create_parent_account(
+        email=guardian.email,
+        password=payload.password,
+        # ⚠️ `first_names` d'un tuteur est au PLURIEL (« Marie Claire ») et
+        # `first_name` d'un compte au singulier : c'est bien la même donnée,
+        # la fiche enfant en autorise seulement plusieurs.
+        first_name=guardian.first_names,
+        last_name=guardian.last_name,
+        nickname=payload.nickname,
+        phone=guardian.phone,
+        children=[child],
+        establishment_id=establishment_id,
+        db=db,
+    )
+    guardian.user_id = parent.id
+    await db.flush()
+    await db.refresh(parent)
+    return GuardianInviteResponse(
+        created=True, parent=ParentResponse.model_validate(parent)
+    )
 
 
 # ── Lecture ─────────────────────────────────────────────────────
@@ -223,6 +299,96 @@ async def resend_parent_invitation(
 
 
 # ── Helpers privés ──────────────────────────────────────────────
+async def _create_parent_account(
+    *,
+    email: str,
+    password: str,
+    first_name: str,
+    last_name: str,
+    nickname: str,
+    phone: str,
+    children: list[Child],
+    establishment_id: uuid.UUID,
+    db: AsyncSession,
+) -> User:
+    """Crée le compte parent et lui envoie ses identifiants.
+
+    Point UNIQUE des deux chemins de création (`POST /parents` et l'invitation
+    d'un tuteur) : la politique d'échec de l'email en est la partie délicate,
+    et deux copies, c'est deux occasions de ne la corriger qu'à moitié.
+
+    ⚠️ **Un échec SMTP annule le compte** (503 + rollback via `get_db`), comme
+    partout où un mot de passe temporaire n'existe que dans son email : mieux
+    vaut aucun compte qu'un compte dont personne ne connaît les accès. C'est
+    l'opposé du best-effort des notifications, et c'est volontaire.
+    """
+    parent = User(
+        email=email,
+        hashed_password=hash_password(password),
+        role=UserRole.PARENT,
+        first_name=first_name,
+        last_name=last_name,
+        nickname=nickname,
+        phone=phone,
+        establishment_id=establishment_id,
+    )
+    parent.assigned_children = children
+    db.add(parent)
+    await db.flush()
+
+    estab_name = parent.establishment.name if parent.establishment else ""
+    try:
+        await send_welcome_email(
+            email=parent.email,
+            first_name=parent.first_name,
+            nickname=parent.nickname,
+            role=UserRole.PARENT,
+            locale=coerce_locale(parent.locale),
+            temp_password=password,
+            establishment_name=estab_name,
+        )
+    except EmailDeliveryError as exc:
+        logger.exception("Échec d'envoi du mail de bienvenue à %s", parent.email)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=t("errors.common.email_unavailable_account"),
+        ) from exc
+
+    return parent
+
+
+async def _guardian_or_404(
+    guardian_id: uuid.UUID,
+    establishment_id: uuid.UUID,
+    db: AsyncSession,
+) -> tuple[Guardian, Child]:
+    """Le tuteur ET son enfant, bornés à l'établissement.
+
+    ⚠️ L'enfant est ramené par la même requête, pas lu via `guardian.child` :
+    cette relation est en chargement paresseux (défaut `select`), donc y
+    toucher hors d'un chargement explicite part en 500 (`MissingGreenlet`) —
+    le piège documenté au § Performance de claude.md.
+
+    404 et jamais 403 pour un tuteur d'un autre établissement, comme partout :
+    on ne révèle pas son existence.
+    """
+    result = await db.execute(
+        select(Guardian, Child)
+        .join(Child, Child.id == Guardian.child_id)
+        .where(
+            Guardian.id == guardian_id,
+            Child.establishment_id == establishment_id,
+        )
+    )
+    row = result.one_or_none()
+    if row is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=t("errors.parents.guardian_not_found"),
+        )
+    return row[0], row[1]
+
+
 async def _resolve_children(
     child_ids: list[uuid.UUID],
     establishment_id: uuid.UUID,

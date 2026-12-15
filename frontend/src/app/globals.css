@@ -355,3 +355,198 @@
 .dashboard-view [data-slot='select-trigger'] {
   background-color: hsl(var(--accent));
 }
+
+/* ═══════════════════════════════════════════════════════════════════════════
+ * THÈMES SAISONNIERS — Noël, Pâques, fin d'année scolaire, vacances
+ *
+ * ⚠️ Un thème ne touche AUCUN composant : il redéfinit les variables du
+ * système de design sous leurs pieds. Un bouton reste `bg-primary`, une barre
+ * latérale reste `bg-accent` — c'est la valeur qui change. C'est ce qui rend
+ * la fonctionnalité tenable : rien à rebrancher quand un écran naît.
+ *
+ * ⚠️ CHAQUE thème est déclaré DEUX fois, en clair et en sombre. L'oublier ne
+ * casse rien de visible pour celui qui développe en clair : c'est seulement
+ * un rouge de Noël illisible sur fond nuit, chez les utilisateurs du mode
+ * sombre — qu'on ne voit jamais si on ne pense pas à basculer.
+ *
+ * ⚠️ `--background` et `--foreground` ne bougent PAS. Un décor n'a pas à
+ * toucher au contraste du TEXTE : c'est la seule chose que personne ne doit
+ * avoir à déchiffrer parce qu'on a voulu faire joli.
+ * ═══════════════════════════════════════════════════════════════════════ */
+
+:root[data-season='noel'] {
+  --primary: 356 70% 45%;          /* Rouge Noël */
+  --primary-layer: 356 66% 34%;
+  --secondary: 150 55% 24%;        /* Vert sapin */
+  --secondary-layer: 150 55% 17%;
+  --accent: 150 35% 95%;           /* Givre — fond barre latérale / en-tête */
+  --accent-foreground: 150 55% 20%;
+  --muted: 150 30% 95%;
+  --ring: 356 70% 45%;
+  --season-p1: 0 0% 100%;
+  --season-p2: 150 40% 88%;
+  --season-p3: 356 70% 60%;
+}
+
+:root[data-season='noel'].dark {
+  --primary: 356 70% 58%;
+  --primary-layer: 356 50% 42%;
+  --secondary: 150 45% 45%;
+  --secondary-layer: 150 45% 33%;
+  --accent: 150 25% 13%;
+  --accent-foreground: 150 45% 85%;
+  --muted: 150 20% 14%;
+  --ring: 356 70% 58%;
+}
+
+:root[data-season='paques'] {
+  --primary: 280 42% 52%;          /* Lilas */
+  --primary-layer: 280 42% 40%;
+  --secondary: 330 60% 55%;        /* Rose dragée */
+  --secondary-layer: 330 55% 43%;
+  --accent: 300 55% 96%;
+  --accent-foreground: 280 40% 32%;
+  --muted: 50 70% 95%;
+  --ring: 280 42% 52%;
+  --season-p1: 330 80% 85%;
+  --season-p2: 50 90% 80%;
+  --season-p3: 190 70% 82%;
+}
+
+:root[data-season='paques'].dark {
+  --primary: 280 55% 68%;
+  --primary-layer: 280 40% 50%;
+  --secondary: 330 60% 65%;
+  --secondary-layer: 330 50% 50%;
+  --accent: 290 20% 14%;
+  --accent-foreground: 300 45% 88%;
+  --muted: 290 18% 15%;
+  --ring: 280 55% 68%;
+}
+
+:root[data-season='fin_annee'] {
+  --primary: 222 65% 45%;          /* Bleu diplôme */
+  --primary-layer: 222 60% 34%;
+  --secondary: 43 90% 45%;         /* Or */
+  --secondary-layer: 43 85% 35%;
+  --accent: 220 55% 96%;
+  --accent-foreground: 222 60% 28%;
+  --muted: 220 50% 96%;
+  --ring: 222 65% 45%;
+  --season-p1: 43 95% 60%;
+  --season-p2: 222 75% 62%;
+  --season-p3: 330 75% 65%;
+}
+
+:root[data-season='fin_annee'].dark {
+  --primary: 222 75% 62%;
+  --primary-layer: 222 55% 45%;
+  --secondary: 43 90% 58%;
+  --secondary-layer: 43 70% 44%;
+  --accent: 222 25% 14%;
+  --accent-foreground: 220 50% 88%;
+  --muted: 222 20% 15%;
+  --ring: 222 75% 62%;
+}
+
+:root[data-season='vacances'] {
+  --primary: 190 80% 38%;          /* Turquoise lagon */
+  --primary-layer: 190 75% 29%;
+  --secondary: 25 85% 55%;         /* Corail */
+  --secondary-layer: 25 75% 44%;
+  --accent: 185 55% 95%;
+  --accent-foreground: 192 70% 24%;
+  --muted: 40 70% 95%;
+  --ring: 190 80% 38%;
+  --season-p1: 190 80% 75%;
+  --season-p2: 0 0% 100%;
+  --season-p3: 40 90% 75%;
+}
+
+:root[data-season='vacances'].dark {
+  --primary: 190 70% 52%;
+  --primary-layer: 190 55% 38%;
+  --secondary: 25 85% 62%;
+  --secondary-layer: 25 65% 48%;
+  --accent: 190 25% 13%;
+  --accent-foreground: 185 50% 86%;
+  --muted: 190 20% 14%;
+  --ring: 190 70% 52%;
+}
+
+/* ── Ce qui flotte à l'écran ───────────────────────────────────────────── */
+
+.season-particle {
+  position: absolute;
+  top: 0;
+  display: block;
+  animation-timing-function: linear;
+  animation-iteration-count: infinite;
+  will-change: transform;
+}
+
+/*
+ * ⚠️ L'échelle et la dérive passent par des VARIABLES (`--s`, `--dx`), pas
+ * par un `transform` posé en ligne : les images-clés animent elles-mêmes
+ * `transform`, donc un `transform` en ligne serait purement et simplement
+ * ÉCRASÉ dès la première image. Les flocons seraient alors tous de la même
+ * taille — un défaut qu'aucun type ni aucun test ne voit, et qui se lit
+ * seulement « c'est bizarre, ça fait répétitif ».
+ */
+@keyframes season-fall {
+  from { transform: translate3d(0, -12vh, 0) rotate(0deg) scale(var(--s, 1)); }
+  to   { transform: translate3d(var(--dx, 3vw), 112vh, 0) rotate(var(--rot, 180deg)) scale(var(--s, 1)); }
+}
+
+@keyframes season-rise {
+  from { transform: translate3d(0, 112vh, 0) scale(var(--s, 1)); }
+  to   { transform: translate3d(var(--dx, -3vw), -12vh, 0) scale(var(--s, 1)); }
+}
+
+.season-particle--snow {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: hsl(var(--season-p1, 0 0% 100%));
+  box-shadow: 0 0 6px hsl(var(--season-p2, 0 0% 100%) / 0.8);
+  animation-name: season-fall;
+}
+
+.season-particle--petal {
+  width: 13px;
+  height: 10px;
+  border-radius: 50% 0 50% 0;
+  background: hsl(var(--season-p1, 330 80% 85%));
+  animation-name: season-fall;
+}
+.season-particle--petal:nth-child(3n + 1) { background: hsl(var(--season-p2, 50 90% 80%)); }
+.season-particle--petal:nth-child(3n + 2) { background: hsl(var(--season-p3, 190 70% 82%)); }
+
+.season-particle--confetti {
+  width: 7px;
+  height: 12px;
+  border-radius: 2px;
+  background: hsl(var(--season-p1, 43 95% 60%));
+  animation-name: season-fall;
+}
+.season-particle--confetti:nth-child(3n + 1) { background: hsl(var(--season-p2, 222 75% 62%)); }
+.season-particle--confetti:nth-child(3n + 2) { background: hsl(var(--season-p3, 330 75% 65%)); }
+
+.season-particle--bubble {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 1.5px solid hsl(var(--season-p1, 190 80% 75%));
+  background: radial-gradient(circle at 32% 32%, hsl(var(--season-p2, 0 0% 100%) / 0.85), transparent 58%);
+  animation-name: season-rise;
+}
+
+/*
+ * ⚠️ « Mouvement réduit » coupe le décor animé D'OFFICE, sans que personne
+ * n'ait à trouver un réglage. C'est une préférence système posée par des
+ * personnes que le mouvement gêne réellement ; l'interrupteur de l'écran de
+ * réglages est pour celles que ça distrait seulement.
+ */
+@media (prefers-reduced-motion: reduce) {
+  .season-particles { display: none; }
+}

@@ -189,7 +189,31 @@ async def update_child(
         )
 
     if "guardians" in changes:
-        child.guardians = [_build_guardian(g) for g in payload.guardians or []]
+        # ⚠️ Une liste fournie REMPLACE l'ensemble (contrat du module), donc
+        # les lignes sont détruites et recréées — et avec elles le
+        # rattachement au compte parent (`user_id`).
+        #
+        # Constaté à l'écran : le tuteur portait « Compte ouvert », puis
+        # corriger un numéro de téléphone dans l'onglet Tuteurs le faisait
+        # repasser à « Ouvrir un compte ». L'écran proposait alors d'ouvrir un
+        # SECOND compte à quelqu'un qui en avait déjà un, pour un 409 au clic.
+        # Rien ne cassait, rien ne le signalait : le compte existait toujours,
+        # la fiche avait simplement oublié qu'elle le connaissait.
+        #
+        # Le rattachement est donc REPORTÉ par l'email, qui est précisément ce
+        # qui identifie un compte. Conséquence assumée : CHANGER l'email d'un
+        # tuteur rompt le lien — et c'est juste, l'ancien compte reste celui de
+        # l'ancienne adresse.
+        comptes = {
+            g.email.lower(): g.user_id
+            for g in child.guardians
+            if g.email and g.user_id
+        }
+        remplacants = [_build_guardian(g) for g in payload.guardians or []]
+        for nouveau in remplacants:
+            if nouveau.email:
+                nouveau.user_id = comptes.get(nouveau.email.lower())
+        child.guardians = remplacants
         changes.pop("guardians")
     if "authorized_persons" in changes:
         child.authorized_persons = [

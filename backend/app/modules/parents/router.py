@@ -9,6 +9,8 @@ from app.modules.parents import service
 from app.modules.parents.dependencies import get_parent as get_current_parent
 from app.modules.parents.schemas import (
     ChildBrief,
+    GuardianInviteRequest,
+    GuardianInviteResponse,
     InvitationResendRequest,
     ParentCreateRequest,
     ParentListResponse,
@@ -44,6 +46,32 @@ async def create_parent(
 ) -> ParentResponse:
     """Crée un compte parent et lui envoie ses identifiants par email."""
     return await service.create_parent(payload, current_user.establishment_id, db)
+
+
+@router.post(
+    "/from-guardian",
+    response_model=GuardianInviteResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+async def invite_guardian(
+    payload: GuardianInviteRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_permission(PermissionCode.PARENTS_WRITE)),
+) -> GuardianInviteResponse:
+    """Ouvre un compte parent à un tuteur déjà saisi sur une fiche enfant.
+
+    ⚠️ Gardé par `parents:write`, et pas par `children:write` : le geste CRÉE
+    un compte de connexion, c'est donc la permission des comptes parents qui
+    en décide. Un porteur de `children:write` seul saisit bien le tuteur,
+    mais ne lui ouvre pas un accès à la plateforme.
+
+    ⚠️ Chemin FIXE à UN segment, donc de la même forme que `/{parent_id}` :
+    aucun `POST /{parent_id}` n'existe aujourd'hui, mais c'est l'ordre de
+    déclaration qui lèverait l'ambiguïté le jour où il en apparaîtrait — d'où
+    sa place ici, avant les routes paramétrées (même précaution que
+    `/vocabulary` du module Rapports).
+    """
+    return await service.invite_guardian(payload, current_user.establishment_id, db)
 
 
 @router.get("", response_model=ParentListResponse)

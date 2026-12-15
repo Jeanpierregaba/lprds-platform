@@ -25,6 +25,10 @@ import { childrenApi } from '@/lib/api/children.api'
 import { getApiErrorMessage } from '@/lib/utils/api-error'
 import { cn } from '@/lib/utils'
 import { BackLink, PageMotion, RightsGuard } from '@/components/dashboard/shared/page'
+import { CredentialsDialog } from '@/components/dashboard/shared/credentials-dialog'
+import { Checkbox } from '@/components/ui/checkbox'
+import { parentsApi } from '@/lib/api/parents.api'
+import { passwordField } from '@/lib/validation/password'
 import { useRouter } from '@/i18n/navigation'
 import {
   ACCEPT_DOCUMENT,
@@ -37,11 +41,45 @@ import {
  *  module. `T` est la signature minimale d'un traducteur next-intl. */
 type T = (key: string) => string
 
-const makeGuardianSchema = (t: T) => z.object({
+/** Le tuteur, et l'invitation OPTIONNELLE à lui ouvrir un compte.
+ *
+ * ⚠️ Les trois champs de l'invitation ne sont exigés que si la case est
+ * cochée — un `z.string().min(1)` inconditionnel rendrait obligatoire, pour
+ * tout le monde, ce qui ne sert qu'aux tuteurs qu'on invite. D'où le
+ * `superRefine` plutôt qu'une union discriminée : les messages doivent
+ * s'afficher SOUS leur champ (`path`), et une union ne dirait que
+ * « formulaire invalide ».
+ *
+ * ⚠️ Le mot de passe est validé par `passwordField`, la source unique de la
+ * politique, et jamais par une chaîne de `.min().regex()` recopiée : deux
+ * copies, c'est deux occasions de durcir la règle à un seul endroit. */
+const makeGuardianSchema = (t: T, tAuth: T) => z.object({
   last_name: z.string().min(1, t('validation.lastName')).max(100),
   first_names: z.string().min(1, t('validation.firstNames')).max(200),
   phone: z.string().min(1, t('validation.phone')).max(20),
   email: z.string().email(t('validation.email')).optional().or(z.literal('')),
+  invite: z.boolean(),
+  nickname: z.string().max(100),
+  password: z.string(),
+}).superRefine((g, ctx) => {
+  if (!g.invite) return
+  // Un compte s'identifie par son email : sans lui, il n'y a rien à inviter.
+  if (!g.email) {
+    ctx.addIssue({ code: 'custom', path: ['email'], message: t('validation.inviteEmailRequired') })
+  }
+  if (!g.nickname.trim()) {
+    ctx.addIssue({ code: 'custom', path: ['nickname'], message: t('validation.nickname') })
+  }
+  const verdict = passwordField(tAuth).safeParse(g.password)
+  if (!verdict.success) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['password'],
+      // Le premier manquement suffit : les trois règles s'affichent sous le
+      // même champ, les empiler ne dirait pas mieux quoi corriger.
+      message: verdict.error.issues[0]?.message ?? tAuth('validation.passwordMin'),
+    })
+  }
 })
 
 const makeAuthorizedPersonSchema = (t: T) => z.object({
@@ -50,7 +88,7 @@ const makeAuthorizedPersonSchema = (t: T) => z.object({
   phone: z.string().min(1, t('validation.phone')).max(20),
 })
 
-const makeSchema = (t: T) => z.object({
+const makeSchema = (t: T, tAuth: T) => z.object({
   last_name: z.string().min(1, t('validation.lastName')).max(100),
   first_names: z.string().min(1, t('validation.firstNames')).max(200),
   birth_date: z.string().min(1, t('validation.birthDate')),
@@ -68,7 +106,7 @@ const makeSchema = (t: T) => z.object({
   doctor_name: z.string().max(150).optional().or(z.literal('')),
   doctor_phone: z.string().max(20).optional().or(z.literal('')),
 
-  guardians: z.array(makeGuardianSchema(t)).min(1, t('validation.guardianRequired')),
+  guardians: z.array(makeGuardianSchema(t, tAuth)).min(1, t('validation.guardianRequired')),
   authorized_persons: z.array(makeAuthorizedPersonSchema(t)),
 })
 type Form = z.infer<ReturnType<typeof makeSchema>>
@@ -95,13 +133,26 @@ function formatDate(iso: string) {
 export default function NewChildPage() {
   const t = useTranslations('children')
   const tCommon = useTranslations('common')
-  const schema = makeSchema(t)
+  const tAuth = useTranslations('auth')
+  const schema = makeSchema(t, tAuth)
   const user = useUser()
   const { permissions } = useMyPermissions()
   const canWrite = user?.role === 'admin' || permissions.has('children:write')
   const router = useRouter()
   const [step, setStep] = useState(0)
   const [documents, setDocuments] = useState<File[]>([])
+  /** Les accès des comptes CRÉÉS, à transmettre un par un.
+   *
+   * ⚠️ Une FILE, pas un seul message : on peut inviter les deux parents d'un
+   * coup, et `CredentialsDialog` ne montre qu'un jeu d'accès. Les empiler
+   * aurait affiché le dernier par-dessus les autres — donc perdu les
+   * premiers, qui ne se réaffichent jamais (rien n'est persisté, et le
+   * serveur ne rend aucun mot de passe).
+   *
+   * ⚠️ Le mot de passe vient du FORMULAIRE : l'admin vient de le saisir. La
+   * règle « aucun mot de passe dans une réponse HTTP » reste entière. */
+  const [acces, setAcces] = useState<{ name: string; email: string; password: string }[]>([])
+  const [creeId, setCreeId] = useState<string | null>(null)
 
   // ⚠️ Sélecteurs de périmètre : l'ANNUAIRE. `/departments` et `/sections`
   // exigent `organization:read` — un staff porteur de `children:read` seul
@@ -117,7 +168,7 @@ export default function NewChildPage() {
       department_id: '', section_id: '',
       behavioral_notes: '', preferences: '',
       medical_notes: '', dietary_restrictions: '', medications: '', doctor_name: '', doctor_phone: '',
-      guardians: [{ last_name: '', first_names: '', phone: '', email: '' }],
+      guardians: [{ last_name: '', first_names: '', phone: '', email: '', invite: false, nickname: '', password: '' }],
       authorized_persons: [],
     },
   })
@@ -176,9 +227,60 @@ export default function NewChildPage() {
         medications: values.medications || undefined,
         doctor_name: values.doctor_name || undefined,
         doctor_phone: values.doctor_phone || undefined,
-        guardians: values.guardians.map((g) => ({ ...g, email: g.email || undefined })),
+        // ⚠️ Les champs sont nommés UN PAR UN, jamais `{ ...g }` : l'objet du
+        // formulaire porte désormais le mot de passe du compte à ouvrir, et un
+        // spread l'aurait envoyé au module Enfants — donc dans les journaux
+        // d'accès d'un endpoint qui n'a rien à en faire.
+        guardians: values.guardians.map((g) => ({
+          last_name: g.last_name,
+          first_names: g.first_names,
+          phone: g.phone,
+          email: g.email || undefined,
+        })),
         authorized_persons: values.authorized_persons,
       })
+
+      // ── Invitations ─────────────────────────────────────────
+      //
+      // APRÈS la création, et jamais pendant : un compte parent se rattache à
+      // un enfant qui existe déjà. Le serveur refuse d'ailleurs un parent sans
+      // enfant.
+      //
+      // ⚠️ Les tuteurs créés sont retrouvés par leur EMAIL, pas par leur
+      // position : la relation `guardians` n'a aucun tri déclaré, donc rien ne
+      // garantit que le serveur les rende dans l'ordre de saisie. Un
+      // rapprochement par index ouvrirait un compte au nom d'un tuteur, avec
+      // l'email d'un autre — et personne ne le verrait. L'email suffit à
+      // identifier : il est exigé pour inviter, et deux comptes ne peuvent pas
+      // le partager.
+      const aTransmettre: { name: string; email: string; password: string }[] = []
+      const aInviter = values.guardians.filter((g) => g.invite && g.email)
+      for (const g of aInviter) {
+        const cree = data.guardians.find(
+          (x) => x.email?.toLowerCase() === g.email!.toLowerCase(),
+        )
+        if (!cree) continue
+        try {
+          const { data: invitation } = await parentsApi.inviteGuardian({
+            guardian_id: cree.id,
+            nickname: g.nickname,
+            password: g.password,
+          })
+          // `created: false` = l'email était déjà celui d'un compte, rattaché
+          // au nouvel enfant : rien n'est parti, le mot de passe saisi ne vaut
+          // rien, donc aucun accès à transmettre.
+          if (invitation.created) {
+            aTransmettre.push({ name: g.nickname, email: invitation.parent.email, password: g.password })
+          } else {
+            toast.success(t('invite.attachedNamed', { name: g.nickname }))
+          }
+        } catch (err) {
+          // ⚠️ Un échec n'arrête pas les suivants, et il est DIT. La fiche de
+          // l'enfant, elle, est déjà enregistrée : la perdre parce qu'un email
+          // a été refusé serait hors de proportion.
+          toast.error(t('invite.failedNamed', { name: g.nickname, reason: getApiErrorMessage(err) }))
+        }
+      }
 
       let uploaded = 0
       for (const file of documents) {
@@ -197,7 +299,13 @@ export default function NewChildPage() {
       } else {
         toast.error(t('form.partialUpload', { count: documents.length - uploaded }))
       }
-      router.push(`/dashboard/admin/children/${data.id}`)
+      // ⚠️ La navigation est REPOUSSÉE tant qu'il reste des accès à lire :
+      // partir démonterait le dialogue, et ces mots de passe ne se
+      // réaffichent jamais — rien n'est persisté et le serveur n'en rend
+      // aucun. Même règle que l'écran de création d'un parent.
+      setCreeId(data.id)
+      if (aTransmettre.length > 0) setAcces(aTransmettre)
+      else router.push(`/dashboard/admin/children/${data.id}`)
     } catch (err) {
       toast.error(getApiErrorMessage(err))
     }
@@ -228,6 +336,21 @@ export default function NewChildPage() {
   return (
     <PageMotion className="mx-auto w-full max-w-2xl space-y-4">
       <BackLink href="/dashboard/admin/children" label={t('form.back')} />
+
+      {/* Les accès des comptes ouverts, un message à la fois : on ne quitte
+          l'écran qu'une fois le dernier lu. */}
+      {acces[0] && (
+        <CredentialsDialog
+          open
+          onOpenChange={(ouvert) => {
+            if (ouvert) return
+            const reste = acces.slice(1)
+            setAcces(reste)
+            if (reste.length === 0 && creeId) router.push(`/dashboard/admin/children/${creeId}`)
+          }}
+          {...acces[0]}
+        />
+      )}
 
       {/* Indicateur d'étapes */}
       <div className="flex items-center">
@@ -413,7 +536,7 @@ export default function NewChildPage() {
                           type="button"
                           variant="outline"
                           size="sm"
-                          onClick={() => guardianFields.append({ last_name: '', first_names: '', phone: '', email: '' })}
+                          onClick={() => guardianFields.append({ last_name: '', first_names: '', phone: '', email: '', invite: false, nickname: '', password: '' })}
                         >
                           <Plus className="mr-1.5 size-4" />
                           {t('form.addGuardian')}
@@ -470,6 +593,67 @@ export default function NewChildPage() {
                                   <p className="text-sm text-destructive">{errors.guardians[index]?.email?.message}</p>
                                 )}
                               </div>
+                            </div>
+
+                            {/* Ouvrir un compte à ce tuteur, au moment où on
+                                le saisit. Les deux notions restent distinctes
+                                — une fiche de contact n'est pas un compte, et
+                                la plupart n'en auront pas — mais les saisir en
+                                deux écrans séparés obligeait à retaper les
+                                mêmes informations, donc à ne jamais le faire. */}
+                            <Separator />
+                            <div className="space-y-3">
+                              <div className="flex items-start gap-2.5">
+                                <Controller
+                                  control={control}
+                                  name={`guardians.${index}.invite`}
+                                  render={({ field }) => (
+                                    <Checkbox
+                                      id={`guardians.${index}.invite`}
+                                      checked={field.value}
+                                      onCheckedChange={field.onChange}
+                                      className="mt-0.5"
+                                    />
+                                  )}
+                                />
+                                <div className="space-y-0.5">
+                                  <Label htmlFor={`guardians.${index}.invite`} className="cursor-pointer">
+                                    {t('invite.checkbox')}
+                                  </Label>
+                                  <p className="text-xs text-muted-foreground">{t('invite.checkboxHint')}</p>
+                                </div>
+                              </div>
+
+                              {watch(`guardians.${index}.invite`) && (
+                                <div className="grid gap-3 rounded-md bg-muted p-3 sm:grid-cols-2">
+                                  <div className="space-y-1.5">
+                                    <Label htmlFor={`guardians.${index}.nickname`}>{t('invite.nickname')}</Label>
+                                    <Input
+                                      id={`guardians.${index}.nickname`}
+                                      placeholder={t('invite.nicknamePlaceholder')}
+                                      {...register(`guardians.${index}.nickname`)}
+                                    />
+                                    {errors.guardians?.[index]?.nickname && (
+                                      <p className="text-sm text-destructive">{errors.guardians[index]?.nickname?.message}</p>
+                                    )}
+                                  </div>
+                                  <div className="space-y-1.5">
+                                    <Label htmlFor={`guardians.${index}.password`}>{t('invite.password')}</Label>
+                                    <Input
+                                      id={`guardians.${index}.password`}
+                                      type="text"
+                                      autoComplete="off"
+                                      {...register(`guardians.${index}.password`)}
+                                    />
+                                    {errors.guardians?.[index]?.password && (
+                                      <p className="text-sm text-destructive">{errors.guardians[index]?.password?.message}</p>
+                                    )}
+                                  </div>
+                                  <p className="text-xs text-muted-foreground sm:col-span-2">
+                                    {t('invite.wizardHint')}
+                                  </p>
+                                </div>
+                              )}
                             </div>
                           </div>
                         ))}
@@ -619,6 +803,15 @@ export default function NewChildPage() {
                           <div key={i} className="rounded-md border border-border p-3 text-sm">
                             <p className="font-medium">{g.first_names} {g.last_name}</p>
                             <p className="text-muted-foreground">{g.phone} {g.email && `· ${g.email}`}</p>
+                            {/* Ouvrir un compte envoie un email et crée un
+                                accès : le récapitulatif doit le DIRE, sinon
+                                la case cochée deux étapes plus tôt se
+                                déclenche sans qu'on s'en souvienne. */}
+                            {g.invite && (
+                              <p className="mt-1 text-xs font-medium text-primary">
+                                {t('invite.summary', { nickname: g.nickname })}
+                              </p>
+                            )}
                           </div>
                         ))}
                       </div>

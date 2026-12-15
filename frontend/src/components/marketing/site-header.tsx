@@ -3,13 +3,14 @@
 import { useLocale, useTranslations } from 'next-intl'
 
 import { useEffect, useState } from 'react'
-import Image from 'next/image'
 import { Menu, X, MessageCircle, User } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { BRAND, MARKETING_NAV } from '@/lib/marketing/data'
 import { marketingPath } from '@/i18n/slugs'
 import { LocaleSwitcher } from '@/components/locale-switcher'
 import { Link, usePathname } from '@/i18n/navigation'
+import { SeasonalGarland } from '@/components/theming/seasonal-garland'
+import { SeasonalLogo } from '@/components/theming/seasonal-logo'
 
 export function SiteHeader() {
   const tNav = useTranslations('marketing.nav')
@@ -26,10 +27,14 @@ export function SiteHeader() {
     // du hero), logo à gauche, nav au centre, actions à droite. Toujours opaque
     // — plus d'état transparent/solide au scroll.
     <header className="fixed inset-x-0 top-0 z-50 px-4 pt-4 sm:px-6">
-      <div className="mx-auto flex h-16 max-w-7xl items-center justify-between rounded-full bg-cream px-4 shadow-lg ring-1 ring-black/5 sm:px-6 lg:h-[72px] lg:px-8">
+      <div className="relative mx-auto flex h-16 max-w-7xl items-center justify-between rounded-full bg-cream px-4 shadow-lg ring-1 ring-black/5 sm:px-6 lg:h-[72px] lg:px-8">
         <Link href="/" className="flex shrink-0 items-center gap-2" aria-label={BRAND.name}>
-          <Image src="/images/marketing/logo.png" alt={BRAND.name} width={148} height={90} className="h-11 w-auto sm:h-12" priority />
+          <SeasonalLogo alt={BRAND.name} className="h-11 w-auto sm:h-12" priority />
         </Link>
+        {/* Suspendue SOUS la pilule, pas à l'intérieur : le conteneur est en
+            `rounded-full`, et une guirlande collée à son bord bas suivrait
+            la courbe en laissant deux coins vides. */}
+        <SeasonalGarland className="bottom-auto top-full px-6" />
 
         <nav className="hidden items-center gap-7 lg:flex">
           {MARKETING_NAV.map((item) => {

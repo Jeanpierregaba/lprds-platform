@@ -136,6 +136,10 @@ const ENUM_GROUPS = {
   PERMISSION_CODES: 'rbac.permissions',
   CHILD_IMPORT_STATUSES: 'children.import.status',
   TRANSLATION_STATUSES: 'enums.translationStatus',
+  // Deux groupes : le NOM du thème et ce qu'il fait. Un thème ajouté sans
+  // son explication s'afficherait comme une case muette dans l'écran de
+  // réglages — l'admin choisirait un décor sans savoir lequel.
+  SEASONAL_THEMES: ['theming.themes', 'theming.hints'],
 }
 
 const typesBlob = readdirSync(join(SRC, 'types'))

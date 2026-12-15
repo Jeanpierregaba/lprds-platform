@@ -2,7 +2,6 @@
 
 import { useTranslations } from 'next-intl'
 
-import Image from 'next/image'
 import { LogOut } from 'lucide-react'
 import { toast } from 'sonner'
 import { useUser } from '@/lib/stores/auth.store'
@@ -10,6 +9,9 @@ import { logout } from '@/lib/auth/logout'
 import { useMessagingUnread } from '@/lib/messaging/use-messaging-unread'
 import { NavList } from './nav-list'
 import { useNavItems } from './use-nav-items'
+import { SeasonalGarland } from '@/components/theming/seasonal-garland'
+import { SeasonalLogo } from '@/components/theming/seasonal-logo'
+import { APP_NAME } from '@/lib/brand'
 
 export function Sidebar() {
   const t = useTranslations('common')
@@ -21,14 +23,11 @@ export function Sidebar() {
 
   return (
     <aside className="hidden w-64 shrink-0 border-r border-border bg-accent md:flex md:flex-col">
-      <div className="flex h-14 items-center border-b border-border px-4">
-        <Image
-          src="/images/marketing/logo.png"
-          alt="Les Petits Rayons De Soleil"
-          width={148}
-          height={90}
-          className="h-9 w-auto"
-        />
+      {/* `relative` : la guirlande se raccroche à CE bloc. Sans lui, elle
+          irait chercher le premier ancêtre positionné, donc n'importe où. */}
+      <div className="relative flex h-14 items-center border-b border-border px-4">
+        <SeasonalLogo alt={APP_NAME} className="h-9 w-auto" />
+        <SeasonalGarland />
       </div>
       <NavList
         items={items}

@@ -21,6 +21,7 @@ import { useAuthStore } from '@/lib/stores/auth.store'
 import { ROLE_HOME } from '@/types/auth'
 import { getApiErrorMessage } from '@/lib/utils/api-error'
 import { Link, useRouter } from '@/i18n/navigation'
+import { SeasonalLogo } from '@/components/theming/seasonal-logo'
 
 /** Le schéma est construit dans le composant : ses messages d'erreur sont
  *  traduits, donc il ne peut plus vivre au niveau module. */
@@ -78,13 +79,7 @@ const makeLoginSchema = (t: (k: string) => string) =>
         <Card className="border shadow-sm">
           <CardHeader className="space-y-1 pb-6">
             <div className="flex justify-center mb-4">
-              <Image
-                src="/images/marketing/logo.png"
-                alt={t('login.logoAlt')}
-                width={148}
-                height={90}
-                className="h-16 w-auto"
-              />
+              <SeasonalLogo alt={t('login.logoAlt')} className="h-16 w-auto" />
             </div>
             <CardTitle className="text-2xl text-center">{t('login.title')}</CardTitle>
             <CardDescription className="text-center">

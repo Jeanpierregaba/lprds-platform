@@ -1,0 +1,27 @@
+{
+  "card": {
+    "title": "Seasonal theme",
+    "hint": "The chosen decoration applies across the whole platform: staff, parents and the public website all see it.",
+    "none": "None",
+    "noneHint": "Usual appearance, all year round",
+    "saved": "Theme updated",
+    "scope": "This setting applies to the whole establishment."
+  },
+  "themes": {
+    "noel": "Christmas",
+    "paques": "Easter",
+    "fin_annee": "End of school year",
+    "vacances": "Holidays"
+  },
+  "hints": {
+    "noel": "Fairy lights, snow and a hat on the logo",
+    "paques": "Hanging eggs, petals and bunny ears",
+    "fin_annee": "Bunting, confetti and a graduation cap",
+    "vacances": "Colourful bunting, bubbles and a straw hat"
+  },
+  "motion": {
+    "title": "Decoration animations",
+    "label": "Show snow, petals and confetti",
+    "hint": "A setting for this device and for you alone: it changes nothing for anyone else. If your system asks for reduced motion, animations stay off regardless."
+  }
+}

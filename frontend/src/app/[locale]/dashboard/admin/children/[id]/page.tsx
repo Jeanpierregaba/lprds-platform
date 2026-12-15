@@ -10,7 +10,7 @@ import { useForm, useFieldArray, Controller } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
 import { toast } from 'sonner'
-import { Download, FileUp, Loader2, Plus, Trash2 } from 'lucide-react'
+import { Download, FileUp, Loader2, Plus, Trash2, UserPlus } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -39,6 +39,7 @@ import {
 } from '@/lib/utils/uploads'
 import { formatBytes } from '@/lib/utils/locale-format'
 import { ChildPhotoEditor } from '@/components/children/child-photo-editor'
+import { GuardianInviteDialog } from '@/components/dashboard/children/guardian-invite-dialog'
 import { HistoryTab } from './history-tab'
 
 type T = (key: string) => string
@@ -485,6 +486,17 @@ function MedicalTab({ childId, child, onSaved, canWrite }: TabProps) {
 
 function ContactsTab({ childId, child, onSaved, canWrite }: TabProps) {
   const t = useTranslations('children')
+  const user = useUser()
+  const { permissions } = useMyPermissions()
+  /** ⚠️ `parents:write`, et PAS `children:write` : le geste ouvre un compte de
+   *  connexion, c'est la permission des comptes parents qui en décide — comme
+   *  côté serveur. Réutiliser `canWrite` ici afficherait le bouton à un
+   *  porteur de `children:write` seul, pour un 403 au clic : le défaut
+   *  « bouton visible qui échoue » que le projet s'interdit ailleurs. */
+  const canInvite = user?.role === 'admin' || permissions.has('parents:write')
+  /** Le tuteur dont on est en train d'ouvrir le compte. Jamais un simple
+   *  booléen : le dialogue a besoin de SAVOIR lequel (email, nom affichés). */
+  const [invite, setInvite] = useState<Child['guardians'][number] | null>(null)
   const { register, handleSubmit, control, formState: { errors, isSubmitting } } = useForm<ContactsForm>({
     resolver: zodResolver(makeContactsSchema(t)),
     defaultValues: {
@@ -512,6 +524,14 @@ function ContactsTab({ childId, child, onSaved, canWrite }: TabProps) {
   return (
     <Card>
       <CardContent className="space-y-6 pt-6">
+        {invite && (
+          <GuardianInviteDialog
+            guardian={invite}
+            open
+            onOpenChange={(ouvert) => { if (!ouvert) setInvite(null) }}
+            onInvited={onSaved}
+          />
+        )}
         <form onSubmit={handleSubmit(onSubmit)} className="space-y-6" noValidate>
           <div className="space-y-4">
             <div className="flex items-center justify-between">
@@ -530,10 +550,50 @@ function ContactsTab({ childId, child, onSaved, canWrite }: TabProps) {
               <p className="text-sm text-destructive">{errors.guardians.message}</p>
             )}
             <div className="space-y-4">
-              {guardianFields.fields.map((field, index) => (
+              {guardianFields.fields.map((field, index) => {
+                /** La ligne telle qu'elle est ENREGISTRÉE, ou `undefined` pour
+                 *  une ligne qu'on vient d'ajouter — elle n'a pas encore
+                 *  d'identifiant, donc rien à inviter. */
+                const persiste = child.guardians[index]
+                return (
                 <div key={field.id} className="space-y-3 rounded-md border border-border p-3">
-                  <div className="flex items-center justify-between">
+                  <div className="flex items-center justify-between gap-2">
                     <p className="text-xs font-medium text-muted-foreground">{t('form.guardianIndex', { index: index + 1 })}</p>
+                    <div className="flex items-center gap-1">
+                      {/* ⚠️ Seulement pour un tuteur DÉJÀ enregistré : une
+                          ligne qu'on vient d'ajouter n'a pas encore
+                          d'identifiant, donc rien à inviter. Et le drapeau
+                          `has_account` vient du serveur : sans lui, on
+                          proposerait d'ouvrir un second compte au même
+                          tuteur. */}
+                      {persiste && (
+                        persiste.has_account ? (
+                          <span className="rounded-full bg-primary/10 px-2 py-0.5 text-xs font-medium text-primary">
+                            {t('invite.hasAccount')}
+                          </span>
+                        ) : !canInvite ? null : !persiste.email ? (
+                          // ⚠️ Un compte s'identifie par son email : sans lui,
+                          // le serveur refuse (422). Proposer le bouton quand
+                          // même serait le défaut « bouton visible qui
+                          // échoue » que le projet s'interdit ailleurs — et
+                          // masquer sans rien dire laisserait l'admin se
+                          // demander pourquoi ce tuteur-là n'a pas l'option.
+                          // On nomme donc le champ à remplir.
+                          <span className="text-xs text-muted-foreground">
+                            {t('invite.needsEmail')}
+                          </span>
+                        ) : (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            onClick={() => setInvite(persiste)}
+                          >
+                            <UserPlus className="mr-1.5 size-4" />
+                            {t('invite.open')}
+                          </Button>
+                        )
+                      )}
                     {guardianFields.fields.length > 1 && (
                       <Button
                         type="button"
@@ -545,6 +605,7 @@ function ContactsTab({ childId, child, onSaved, canWrite }: TabProps) {
                         <Trash2 className="size-4 text-destructive" />
                       </Button>
                     )}
+                    </div>
                   </div>
                   <div className="grid gap-3 sm:grid-cols-2">
                     <div className="space-y-1.5">
@@ -579,7 +640,8 @@ function ContactsTab({ childId, child, onSaved, canWrite }: TabProps) {
                     </div>
                   </div>
                 </div>
-              ))}
+                )
+              })}
             </div>
           </div>
 

@@ -271,5 +271,32 @@
     "rangeTooLong": "La période ne peut pas dépasser 366 jours.",
     "totalLateValue": "Retard cumulé : {value}",
     "rangeInvalid": "La date de fin précède la date de début."
+  },
+  "parentPortal": {
+    "title": "Mes enfants",
+    "subtitle": "Leur fiche, leurs présences et leurs informations.",
+    "empty": "Aucun enfant ne vous est rattaché pour le moment.",
+    "back": "Retour à mes enfants",
+    "inactive": "Fiche désactivée",
+    "tabs": {
+      "attendance": "Présences"
+    },
+    "today": "Aujourd’hui, {date}",
+    "noneToday": "Aucun pointage enregistré pour cette journée.",
+    "arrival": "Arrivée :",
+    "departure": "Départ :",
+    "noGuardian": "Aucun tuteur enregistré.",
+    "noAuthorized": "Aucune personne autorisée enregistrée.",
+    "fields": {
+      "birthDate": "Date de naissance",
+      "birthPlace": "Lieu de naissance",
+      "admissionDate": "Date d’admission",
+      "address": "Adresse de résidence",
+      "medicalNotes": "Notes médicales",
+      "dietaryRestrictions": "Restrictions alimentaires",
+      "medications": "Médicaments",
+      "doctorName": "Médecin traitant",
+      "doctorPhone": "Téléphone du médecin"
+    }
   }
 }

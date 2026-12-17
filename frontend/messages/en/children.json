@@ -271,5 +271,32 @@
     "rangeTooLong": "The period cannot exceed 366 days.",
     "totalLateValue": "Total lateness: {value}",
     "rangeInvalid": "The end date comes before the start date."
+  },
+  "parentPortal": {
+    "title": "My children",
+    "subtitle": "Their record, their attendance and their information.",
+    "empty": "No child is linked to your account yet.",
+    "back": "Back to my children",
+    "inactive": "Record deactivated",
+    "tabs": {
+      "attendance": "Attendance"
+    },
+    "today": "Today, {date}",
+    "noneToday": "No check-in recorded for this day.",
+    "arrival": "Arrival:",
+    "departure": "Departure:",
+    "noGuardian": "No guardian on record.",
+    "noAuthorized": "No authorised person on record.",
+    "fields": {
+      "birthDate": "Date of birth",
+      "birthPlace": "Place of birth",
+      "admissionDate": "Admission date",
+      "address": "Home address",
+      "medicalNotes": "Medical notes",
+      "dietaryRestrictions": "Dietary restrictions",
+      "medications": "Medication",
+      "doctorName": "Doctor",
+      "doctorPhone": "Doctor’s phone"
+    }
   }
 }

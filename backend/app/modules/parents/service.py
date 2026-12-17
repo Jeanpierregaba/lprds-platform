@@ -15,6 +15,10 @@ from app.modules.auth.models import User, UserRole
 from app.modules.auth import service as auth_service
 from app.modules.auth.security import hash_password
 from app.modules.children.models import Child, Guardian
+# ⚠️ Import de module, pas de symboles : `children/service.py` n'importe rien
+# de `parents`, donc aucun cycle — vérifié avant d'écrire ces deux routes.
+from app.modules.children import service as children_service
+from app.modules.children.schemas import ChildResponse
 from app.modules.parents.schemas import (
     GuardianInviteRequest,
     GuardianInviteResponse,
@@ -151,6 +155,58 @@ async def invite_guardian(
 
 
 # ── Lecture ─────────────────────────────────────────────────────
+async def get_my_child(
+    parent: User,
+    child_id: uuid.UUID,
+    db: AsyncSession,
+) -> ChildResponse:
+    """La fiche COMPLÈTE d'un de ses enfants, en lecture seule.
+
+    ⚠️ C'est `ChildResponse`, la même que celle servie à l'établissement, et
+    pas une vue réduite : décision explicite de l'utilisateur, le parent voit
+    tout — médical, notes comportementales, préférences, tuteurs, personnes
+    autorisées, documents. Un second schéma « vue parent » serait un miroir
+    libre de diverger, et la divergence serait invisible : elle ne se
+    verrait qu'à la colonne qu'on aurait oublié d'y reporter.
+
+    ⚠️ Un enfant qui n'est pas le sien renvoie **404, jamais 403** — lui
+    répondre « interdit » confirmerait l'existence de la fiche. Même
+    discipline que l'isolation inter-établissement.
+    """
+    if child_id not in {c.id for c in parent.assigned_children}:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=t("errors.common.child_not_found"),
+        )
+    # L'établissement est reborné malgré le lien de filiation : les deux
+    # gardes sont redondantes, et c'est assumé — un rattachement incohérent
+    # ne doit pas ouvrir la fiche d'un autre établissement.
+    return await children_service.get_child(child_id, parent.establishment_id, db)
+
+
+async def get_my_child_document(
+    parent: User,
+    child_id: uuid.UUID,
+    document_id: uuid.UUID,
+    db: AsyncSession,
+):
+    """Une pièce du dossier d'inscription de SON enfant.
+
+    ⚠️ Cette route existe parce que la fiche EXPOSE `documents` : sans elle,
+    l'écran listerait des pièces jointes qu'un clic ne peut pas ouvrir —
+    le défaut « bouton visible qui échoue » que le projet s'interdit
+    ailleurs (carte des médias d'un rapport, réglages de bibliothèque).
+    """
+    if child_id not in {c.id for c in parent.assigned_children}:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=t("errors.common.child_not_found"),
+        )
+    return await children_service.get_child_document(
+        child_id, document_id, parent.establishment_id, db
+    )
+
+
 async def list_parents(
     establishment_id: uuid.UUID,
     db: AsyncSession,

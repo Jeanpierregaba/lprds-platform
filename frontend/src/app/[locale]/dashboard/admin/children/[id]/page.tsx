@@ -40,7 +40,7 @@ import {
 import { formatBytes } from '@/lib/utils/locale-format'
 import { ChildPhotoEditor } from '@/components/children/child-photo-editor'
 import { GuardianInviteDialog } from '@/components/dashboard/children/guardian-invite-dialog'
-import { HistoryTab } from './history-tab'
+import { AttendanceHistory } from '@/components/dashboard/children/attendance-history'
 
 type T = (key: string) => string
 
@@ -213,7 +213,7 @@ export default function ChildDetailPage() {
         </TabsContent>
         {canReadAttendance && (
           <TabsContent value="history">
-            <HistoryTab child={child} />
+            <AttendanceHistory child={child} />
           </TabsContent>
         )}
       </Tabs>

@@ -17,7 +17,7 @@ import { attendanceApi } from '@/lib/api/attendance.api'
 import { PageHeader, PageMotion } from '@/components/dashboard/shared/page'
 import { DataTableHead, TableSkeletonRows, Td, Th } from '@/components/dashboard/shared/table'
 import { formatTimeIn, todayLocalIso } from '@/lib/utils/dates'
-import { StatusBadge } from '../../admin/attendance/status-badge'
+import { StatusBadge } from '@/components/attendance/status-badge'
 
 function todayIso() {
   return todayLocalIso()

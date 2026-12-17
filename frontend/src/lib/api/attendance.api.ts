@@ -53,6 +53,20 @@ export const attendanceApi = {
       { params },
     ),
 
+  // ── Portail parent (hors RBAC) ──
+  // Le périmètre est un lien de filiation, pas un droit délégué : un parent
+  // ne porte aucune permission `attendance:*`. Ces deux routes servent
+  // exactement les mêmes réponses que celles de l'établissement, pour SES
+  // enfants seulement — un autre enfant est un 404, jamais un 403.
+  getMyChildrenDaily: (params: { date: string }) =>
+    apiClient.get<ChildDailyStatusListResponse>('/api/v1/attendance/mine/children', { params }),
+
+  getMyChildHistory: (childId: string, params: { date_from: string; date_to: string }) =>
+    apiClient.get<ChildAttendanceHistoryResponse>(
+      `/api/v1/attendance/mine/children/${childId}/history`,
+      { params },
+    ),
+
   getStaffDaily: (params: { date: string }) =>
     apiClient.get<StaffDailyStatusListResponse>('/api/v1/attendance/daily/staff', { params }),
 

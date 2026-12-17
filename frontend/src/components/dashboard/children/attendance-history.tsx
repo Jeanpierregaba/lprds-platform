@@ -12,7 +12,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { TableRow } from '@/components/ui/table'
 import { DataTable, DataTableHead, Td, TableBody, TableSkeletonRows, Th } from '@/components/dashboard/shared/table'
-import { StatusBadge } from '../../attendance/status-badge'
+import { StatusBadge } from '@/components/attendance/status-badge'
 import { attendanceApi } from '@/lib/api/attendance.api'
 import { addDays, formatTimeIn, parseIsoDate, toIsoDate, todayLocalIso } from '@/lib/utils/dates'
 import { downloadBlob, filenameFromDisposition } from '@/lib/utils/download'
@@ -39,7 +39,24 @@ const PRESETS = [
  * la journée locale, la tolérance de retard et les dispenses sont trop
  * subtiles pour être rejouées de mémoire.
  */
-export function HistoryTab({ child }: { child: Child }) {
+/** D'où vient l'historique, et ce que l'écran a le droit d'en faire.
+ *
+ *  ⚠️ Un `variant` plutôt que deux copies du composant : les deux appelants
+ *  affichent EXACTEMENT les mêmes compteurs, et le serveur leur sert la même
+ *  réponse — un parent qui demande des comptes et l'admin qui lui répond ne
+ *  doivent pas lire deux totaux différents. Deux composants finiraient par
+ *  diverger sur un libellé, un arrondi ou une colonne, et la divergence se
+ *  découvrirait dans une conversation avec une famille. */
+export type AttendanceHistoryVariant = 'establishment' | 'parent'
+
+export function AttendanceHistory({
+  child,
+  variant = 'establishment',
+}: {
+  child: Child
+  variant?: AttendanceHistoryVariant
+}) {
+  const isParent = variant === 'parent'
   const t = useTranslations('children.history')
   const format = useFormatter()
   const [dateFrom, setDateFrom] = useState(() => toIsoDate(addDays(new Date(), -89)))
@@ -58,11 +75,17 @@ export function HistoryTab({ child }: { child: Child }) {
   const rangeValid = rangeDays !== null && rangeDays <= 366
 
   const { data, isLoading, isError, error } = useQuery({
-    queryKey: ['attendance', 'child-history', child.id, dateFrom, dateTo],
-    queryFn: () =>
-      attendanceApi
-        .getChildHistory(child.id, { date_from: dateFrom, date_to: dateTo })
-        .then((r) => r.data),
+    // ⚠️ `variant` entre dans la clé : les deux routes servent la même
+    // réponse, mais pas au même périmètre — sans lui, un compte qui
+    // changerait de rôle relirait l'entrée de l'autre.
+    queryKey: ['attendance', 'child-history', variant, child.id, dateFrom, dateTo],
+    queryFn: () => {
+      const params = { date_from: dateFrom, date_to: dateTo }
+      return (isParent
+        ? attendanceApi.getMyChildHistory(child.id, params)
+        : attendanceApi.getChildHistory(child.id, params)
+      ).then((r) => r.data)
+    },
     enabled: rangeValid,
   })
 
@@ -148,6 +171,11 @@ export function HistoryTab({ child }: { child: Child }) {
               className="w-auto"
             />
           </div>
+          {/* ⚠️ Pas d'export côté parent : `GET /attendance/export` est gardé
+              par `attendance:read`, qu'un parent ne porte pas et ne portera
+              jamais. Afficher le bouton donnerait le « bouton visible qui
+              échoue » que le projet s'interdit ailleurs. */}
+          {!isParent && (
           <Button
             type="button"
             variant="outline"
@@ -160,6 +188,7 @@ export function HistoryTab({ child }: { child: Child }) {
               : <Download className="size-4" />}
             {downloading ? t('exporting') : t('export')}
           </Button>
+          )}
         </CardContent>
       </Card>
 

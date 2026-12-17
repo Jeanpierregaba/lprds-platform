@@ -8,6 +8,7 @@ import type {
   Lending,
   LendingCreatePayload,
   LendingListResponse,
+  LendingRequestPayload,
   LibrarySettings,
   LibrarySettingsUpdatePayload,
   ReminderResult,
@@ -67,6 +68,19 @@ export const libraryApi = {
     skip?: number
     limit?: number
   }) => apiClient.get<LendingListResponse>('/api/v1/library/lendings', { params }),
+
+  confirmLending: (id: string) =>
+    apiClient.post<Lending>(`/api/v1/library/lendings/${id}/confirm`),
+
+  declineLendingRequest: (id: string) =>
+    apiClient.post<Lending>(`/api/v1/library/lendings/${id}/decline`),
+
+  /** Portail PARENT — le parent réserve, l'établissement confirme à la remise. */
+  requestLending: (payload: LendingRequestPayload) =>
+    apiClient.post<Lending>('/api/v1/library/mine/lendings', payload),
+
+  cancelMyLendingRequest: (id: string) =>
+    apiClient.delete<void>(`/api/v1/library/mine/lendings/${id}`),
 
   returnLending: (id: string) =>
     apiClient.post<Lending>(`/api/v1/library/lendings/${id}/return`),

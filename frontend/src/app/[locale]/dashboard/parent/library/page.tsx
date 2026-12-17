@@ -2,12 +2,18 @@
 
 import { useTranslations } from 'next-intl'
 
-import { useQuery } from '@tanstack/react-query'
+import { useState } from 'react'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { intlLocale } from '@/lib/utils/locale-format'
 import { useLabel } from '@/lib/i18n/labels'
 import { BookMarked, BookOpen, LibraryBig } from 'lucide-react'
 
+import { toast } from 'sonner'
+
 import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { ConfirmDialog } from '@/components/dashboard/shared/dialogs'
+import { getApiErrorMessage } from '@/lib/utils/api-error'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Card, CardContent } from '@/components/ui/card'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
@@ -15,13 +21,16 @@ import { Tabs } from '@/components/ui/tabs'
 import { libraryApi } from '@/lib/api/library.api'
 import { PageHeader, PageMotion } from '@/components/dashboard/shared/page'
 import { BookCover } from '@/components/library/book-cover'
+import { BookDetailDialog } from '@/components/library/book-detail-dialog'
 import { PillsTabsList, PillsTrigger, TabPanel } from '@/components/dashboard/shared/tabs'
-import { type LendingStatus } from '@/types/library'
+import { type Book, type LendingStatus } from '@/types/library'
 
 const STATUS_BADGE_VARIANT: Record<LendingStatus, 'default' | 'outline' | 'destructive'> = {
+  requested: 'outline',
   active: 'default',
   overdue: 'destructive',
   returned: 'outline',
+  cancelled: 'outline',
 }
 
 function formatDate(iso: string) {
@@ -44,6 +53,32 @@ export default function ParentLibraryPage() {
 
   const bookItems = books?.items ?? []
   const lendingItems = lendings?.items ?? []
+
+  // La fiche ouverte. ⚠️ On garde le LIVRE, pas seulement son identifiant :
+  // le catalogue est déjà chargé, donc la fiche s'ouvre sans une requête de
+  // plus et sans écran d'attente.
+  const [openBook, setOpenBook] = useState<Book | null>(null)
+  // La demande que le parent s'apprête à retirer. Un retrait rend
+  // l'exemplaire au catalogue : il se confirme, comme toute action qu'on ne
+  // défait pas d'un clic.
+  const [toCancel, setToCancel] = useState<string | null>(null)
+  const qc = useQueryClient()
+
+  const cancelRequest = useMutation({
+    mutationFn: (id: string) => libraryApi.cancelMyLendingRequest(id),
+    onSuccess: () => {
+      toast.success(tl('request.cancelled'))
+      qc.invalidateQueries({ queryKey: ['library', 'mine'] })
+      setToCancel(null)
+    },
+    onError: (err) => toast.error(getApiErrorMessage(err)),
+  })
+
+  /** ⚠️ Les dates d'une DEMANDE sont provisoires : les afficher ferait lire
+   *  « à rendre le 24 » à un parent qui n'a pas encore le livre. Elles ne
+   *  deviennent vraies qu'à la remise (cf. le backend). */
+  const dateCell = (lending: (typeof lendingItems)[number], iso: string) =>
+    lending.status === 'requested' ? '—' : formatDate(iso)
 
   return (
     <PageMotion>
@@ -81,7 +116,19 @@ export default function ParentLibraryPage() {
           ) : (
             <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
               {bookItems.map((book) => (
-                <Card key={book.id}>
+                // ⚠️ La carte ENTIÈRE est le bouton, et c'en est un vrai
+                // (`<button>`), pas une `<div onClick>` : au clavier on doit
+                // pouvoir l'atteindre par tabulation et l'ouvrir par Entrée.
+                // La couverture n'y est donc PAS cliquable séparément — deux
+                // éléments interactifs imbriqués ne s'annoncent pas —, elle
+                // s'agrandit depuis la fiche.
+                <button
+                  key={book.id}
+                  type="button"
+                  onClick={() => setOpenBook(book)}
+                  className="rounded-xl text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  <Card className="h-full cursor-pointer transition hover:border-primary/40 hover:shadow-md">
                   <CardContent className="space-y-2 p-4">
                     <div className="flex items-start gap-3">
                       <BookCover bookId={book.id} title={book.title} hasCover={book.has_cover} size="md" />
@@ -106,7 +153,8 @@ export default function ParentLibraryPage() {
                       )}
                     </div>
                   </CardContent>
-                </Card>
+                  </Card>
+                </button>
               ))}
             </div>
           )}
@@ -161,8 +209,8 @@ export default function ParentLibraryPage() {
                           </div>
                         </TableCell>
                         <TableCell>{lending.child_name}</TableCell>
-                        <TableCell>{formatDate(lending.borrowed_at)}</TableCell>
-                        <TableCell>{formatDate(lending.due_date)}</TableCell>
+                        <TableCell>{dateCell(lending, lending.borrowed_at)}</TableCell>
+                        <TableCell>{dateCell(lending, lending.due_date)}</TableCell>
                         <TableCell>
                           <Badge variant={STATUS_BADGE_VARIANT[lending.status]}>
                             {lendingStatusLabel(lending.status)}
@@ -171,6 +219,23 @@ export default function ParentLibraryPage() {
                             <div className="mt-0.5 text-xs text-destructive">
                               {tl('lendings.overdue', { count: lending.overdue_days })}
                             </div>
+                          )}
+                          {/* ⚠️ Le retrait vit DANS la cellule du statut, pas
+                              dans une colonne à lui : mesuré à l'écran, une
+                              sixième colonne poussait le tableau à 783 px dans
+                              une carte de 720 — il défilait horizontalement et
+                              c'est justement ce bouton qui se retrouvait hors
+                              champ, derrière un défilement que rien n'annonce. */}
+                          {lending.status === 'requested' && (
+                            // ⚠️ Un VERBE seul ici, la phrase entière ailleurs :
+                            // « Retirer ma demande » élargit la colonne de 75 px
+                            // et fait déborder le tableau de sa carte à 1024 px.
+                            // Dans un tableau, la ligne donne déjà le contexte —
+                            // c'est la convention de l'écran voisin (« Retourner »).
+                            <Button variant="outline" size="sm" className="mt-1.5"
+                                    onClick={() => setToCancel(lending.id)}>
+                              {tl('request.cancelShort')}
+                            </Button>
                           )}
                         </TableCell>
                       </TableRow>
@@ -206,9 +271,23 @@ export default function ParentLibraryPage() {
                   )}
                   <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
                     <span className="min-w-0 truncate">{lending.child_name}</span>
-                    <span className="shrink-0">{tl('lendings.borrowedOn', { date: formatDate(lending.borrowed_at) })}</span>
+                    {/* Une demande n'a pas encore de dates vraies : on annonce
+                        ce qu'elle attend, pas une échéance inventée. */}
+                    {lending.status !== 'requested' && (
+                      <span className="shrink-0">{tl('lendings.borrowedOn', { date: formatDate(lending.borrowed_at) })}</span>
+                    )}
                   </div>
-                  <p className="text-xs text-muted-foreground">{tl('lendings.dueOn', { date: formatDate(lending.due_date) })}</p>
+                  {lending.status === 'requested' ? (
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <p className="text-xs text-muted-foreground">{tl('request.pending')}</p>
+                      <Button variant="outline" size="sm"
+                              onClick={() => setToCancel(lending.id)}>
+                        {tl('request.cancel')}
+                      </Button>
+                    </div>
+                  ) : (
+                    <p className="text-xs text-muted-foreground">{tl('lendings.dueOn', { date: formatDate(lending.due_date) })}</p>
+                  )}
                 </CardContent>
               </Card>
             ))}
@@ -217,6 +296,26 @@ export default function ParentLibraryPage() {
           )}
         </TabPanel>
       </Tabs>
+
+      {toCancel && (
+        <ConfirmDialog
+          open
+          onOpenChange={(o) => { if (!o) setToCancel(null) }}
+          title={tl('request.cancelConfirm')}
+          description={tl('request.cancelBody')}
+          confirmLabel={tl('request.cancel')}
+          confirmDisabled={cancelRequest.isPending}
+          onConfirm={() => cancelRequest.mutate(toCancel)}
+        />
+      )}
+
+      {openBook && (
+        <BookDetailDialog
+          book={openBook}
+          myLendings={lendingItems}
+          onClose={() => setOpenBook(null)}
+        />
+      )}
     </PageMotion>
   )
 }

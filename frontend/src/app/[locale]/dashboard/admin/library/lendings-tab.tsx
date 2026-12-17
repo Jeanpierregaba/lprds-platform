@@ -8,7 +8,7 @@ import { useLabel, useLabelMap } from '@/lib/i18n/labels'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
-import { ArrowLeftRight, BookMarked, Loader2, RotateCcw } from 'lucide-react'
+import { ArrowLeftRight, BookMarked, Check, Loader2, RotateCcw, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { z } from 'zod'
 
@@ -32,16 +32,21 @@ import { useUser } from '@/lib/stores/auth.store'
 import { getApiErrorMessage } from '@/lib/utils/api-error'
 import { cn } from '@/lib/utils/cn'
 import { DataTable, DataTableHead, TableSkeletonRows, Td, Th } from '@/components/dashboard/shared/table'
-import { BookCover } from '@/components/library/book-cover'
+import { BookCoverViewer } from '@/components/library/book-cover-viewer'
 import { LENDING_STATUSES, type LendingStatus } from '@/types/library'
 
 const PAGE_SIZE = 20
 const ALL = '__all__'
 
 const STATUS_PILLS: Record<LendingStatus, string> = {
+  // Une demande ATTEND un geste de l'établissement : elle se repère à
+  // l'ambre, la couleur des choses à traiter, jamais au bleu d'un prêt en
+  // cours — c'est tout l'intérêt de la distinguer.
+  requested: 'bg-amber-500 text-white',
   active: 'bg-sky text-white',
   overdue: 'bg-destructive text-white',
   returned: 'bg-muted text-muted-foreground',
+  cancelled: 'bg-muted text-muted-foreground',
 }
 
 function formatDate(iso: string) {
@@ -234,6 +239,28 @@ export function LendingsTab() {
   const hasNext = skip + PAGE_SIZE < total
   const hasPrev = skip > 0
 
+  // ⚠️ Les trois gestes invalident les MÊMES clés : confirmer une demande
+  // change la disponibilité du livre (l'exemplaire passe de réservé à prêté),
+  // la refuser la rend au catalogue. Oublier `library-books` laisserait le
+  // catalogue annoncer un stock faux jusqu'au prochain rechargement.
+  const afterChange = (message: string) => {
+    toast.success(message)
+    queryClient.invalidateQueries({ queryKey: ['library-lendings'] })
+    queryClient.invalidateQueries({ queryKey: ['library-books'] })
+  }
+
+  const confirmMutation = useMutation({
+    mutationFn: (id: string) => libraryApi.confirmLending(id),
+    onSuccess: () => afterChange(t('request.confirmed')),
+    onError: (error) => toast.error(getApiErrorMessage(error)),
+  })
+
+  const declineMutation = useMutation({
+    mutationFn: (id: string) => libraryApi.declineLendingRequest(id),
+    onSuccess: () => afterChange(t('request.declined')),
+    onError: (error) => toast.error(getApiErrorMessage(error)),
+  })
+
   const returnMutation = useMutation({
     mutationFn: (id: string) => libraryApi.returnLending(id),
     onSuccess: () => {
@@ -303,7 +330,7 @@ export function LendingsTab() {
                   {/* La couverture en petit : une ligne de tableau se parcourt
                       à l'œil, et c'est l'image qu'on reconnaît avant le titre. */}
                   <div className="flex items-center gap-2.5">
-                    <BookCover
+                    <BookCoverViewer
                       bookId={lending.book_id}
                       title={lending.book_title}
                       hasCover={lending.book_has_cover}
@@ -319,8 +346,15 @@ export function LendingsTab() {
                   <div className="font-medium">{lending.child_name}</div>
                   <div className="text-xs text-muted-foreground">{lending.child_matricule}</div>
                 </Td>
-                <Td className="text-muted-foreground">{formatDate(lending.borrowed_at)}</Td>
-                <Td className="text-muted-foreground">{formatDate(lending.due_date)}</Td>
+                {/* ⚠️ Les dates d'une DEMANDE sont provisoires et seront
+                    recalculées à la remise : les afficher annoncerait une
+                    échéance pour un livre qui n'a pas quitté l'étagère. */}
+                <Td className="text-muted-foreground">
+                  {lending.status === 'requested' ? '—' : formatDate(lending.borrowed_at)}
+                </Td>
+                <Td className="text-muted-foreground">
+                  {lending.status === 'requested' ? '—' : formatDate(lending.due_date)}
+                </Td>
                 <Td>
                   <span className={cn('inline-block rounded-full px-3 py-1 text-xs font-semibold', STATUS_PILLS[lending.status])}>
                     {lendingStatusLabel(lending.status)}
@@ -332,7 +366,44 @@ export function LendingsTab() {
                   )}
                 </Td>
                 <Td>
-                  {lending.status !== 'returned' && canLend && (
+                  {/* ⚠️ « Retourner » ne s'affiche plus que sur un prêt
+                      RÉELLEMENT en cours. Le test portait sur `!== 'returned'`,
+                      écrit quand il n'existait que trois statuts : il
+                      proposait donc de rendre un livre jamais remis (demande
+                      en attente) ou refusé. Le serveur l'aurait accepté — la
+                      ligne n'est ni rendue, ni annulée —, et le livre serait
+                      sorti du catalogue puis « rendu » sans avoir bougé. */}
+                  {canLend && (lending.status === 'requested' ? (
+                    // ⚠️ Des icônes SEULES, et le libellé en `title`/`aria-label` :
+                    // « Livre remis » + « Refuser » côte à côte poussaient le
+                    // tableau à 884 px dans une carte de 720 — les deux boutons
+                    // passaient derrière un défilement horizontal que rien
+                    // n'annonce, c'est-à-dire exactement les gestes qu'on vient
+                    // ouvrir faire. Mesuré à l'écran.
+                    <div className="flex gap-1.5">
+                      <Button
+                        size="icon"
+                        className="size-8"
+                        title={t('request.confirm')}
+                        aria-label={t('request.confirm')}
+                        disabled={confirmMutation.isPending}
+                        onClick={() => confirmMutation.mutate(lending.id)}
+                      >
+                        <Check className="size-4" />
+                      </Button>
+                      <Button
+                        variant="outline"
+                        size="icon"
+                        className="size-8"
+                        title={t('request.decline')}
+                        aria-label={t('request.decline')}
+                        disabled={declineMutation.isPending}
+                        onClick={() => declineMutation.mutate(lending.id)}
+                      >
+                        <X className="size-4" />
+                      </Button>
+                    </div>
+                  ) : (lending.status === 'active' || lending.status === 'overdue') ? (
                     <Button
                       variant="outline"
                       size="sm"
@@ -342,7 +413,7 @@ export function LendingsTab() {
                       <RotateCcw className="mr-1.5 size-4" />
                       {t('lendings.return')}
                     </Button>
-                  )}
+                  ) : null)}
                 </Td>
               </TableRow>
             ))

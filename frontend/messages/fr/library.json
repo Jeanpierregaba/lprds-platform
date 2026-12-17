@@ -95,7 +95,9 @@
     "hint": "Image seule, enregistrée avec le livre. Une photo trop lourde est allégée automatiquement.",
     "pendingRemoval": "La couverture sera retirée à l’enregistrement.",
     "mustBeImage": "La couverture doit être une image.",
-    "failed": "Le livre est enregistré, mais la couverture n’a pas pu l’être :"
+    "failed": "Le livre est enregistré, mais la couverture n’a pas pu l’être :",
+    "zoom": "Agrandir la couverture de {title}",
+    "dialogHint": "Couverture du livre"
   },
   "settings": {
     "remindersTitle": "Rappels de retour",
@@ -128,5 +130,29 @@
     "integer": "Nombre entier",
     "minDays": "Minimum {min} jour(s)",
     "maxDays": "Maximum {max} jours"
+  },
+  "request": {
+    "title": "Réserver ce livre",
+    "hint": "L'exemplaire est mis de côté. Le prêt démarre lorsque l'établissement vous remet le livre.",
+    "childLabel": "Pour quel enfant ?",
+    "childPlaceholder": "Choisir un enfant",
+    "submit": "Demander ce livre",
+    "done": "Demande enregistrée. L'établissement vous remettra le livre.",
+    "noCopy": "Aucun exemplaire disponible pour le moment.",
+    "allBusy": "Chacun de vos enfants a déjà un livre en cours ou une demande en attente. Un seul livre à la fois.",
+    "cancel": "Retirer ma demande",
+    "cancelConfirm": "Retirer cette demande ?",
+    "cancelBody": "L'exemplaire sera rendu au catalogue. Vous pourrez le redemander plus tard.",
+    "cancelled": "Demande retirée.",
+    "pending": "En attente de remise",
+    "confirm": "Livre remis",
+    "confirmConfirm": "Confirmer la remise de ce livre ?",
+    "confirmBody": "Le prêt démarre aujourd'hui et l'échéance est calculée à partir d'aujourd'hui.",
+    "confirmed": "Prêt enregistré.",
+    "decline": "Refuser",
+    "declineConfirm": "Refuser cette demande ?",
+    "declineBody": "La famille ne recevra pas le livre et l'exemplaire sera rendu au catalogue.",
+    "declined": "Demande refusée.",
+    "cancelShort": "Retirer"
   }
 }

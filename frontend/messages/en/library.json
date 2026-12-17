@@ -95,7 +95,9 @@
     "hint": "Image only, saved along with the book. An oversized photo is compressed automatically.",
     "pendingRemoval": "The cover will be removed when you save.",
     "mustBeImage": "The cover must be an image.",
-    "failed": "The book was saved, but its cover could not be:"
+    "failed": "The book was saved, but its cover could not be:",
+    "zoom": "Enlarge the cover of {title}",
+    "dialogHint": "Book cover"
   },
   "settings": {
     "remindersTitle": "Return reminders",
@@ -128,5 +130,29 @@
     "integer": "Whole number",
     "minDays": "At least {min} day(s)",
     "maxDays": "At most {max} days"
+  },
+  "request": {
+    "title": "Reserve this book",
+    "hint": "The copy is set aside. The loan starts when the centre hands you the book.",
+    "childLabel": "For which child?",
+    "childPlaceholder": "Choose a child",
+    "submit": "Request this book",
+    "done": "Request saved. The centre will hand you the book.",
+    "noCopy": "No copy available at the moment.",
+    "allBusy": "Each of your children already has a book out or a pending request. One book at a time.",
+    "cancel": "Withdraw my request",
+    "cancelConfirm": "Withdraw this request?",
+    "cancelBody": "The copy goes back to the catalogue. You can request it again later.",
+    "cancelled": "Request withdrawn.",
+    "pending": "Awaiting handover",
+    "confirm": "Book handed over",
+    "confirmConfirm": "Confirm this book has been handed over?",
+    "confirmBody": "The loan starts today and the due date is counted from today.",
+    "confirmed": "Loan saved.",
+    "decline": "Decline",
+    "declineConfirm": "Decline this request?",
+    "declineBody": "The family will not receive the book and the copy goes back to the catalogue.",
+    "declined": "Request declined.",
+    "cancelShort": "Withdraw"
   }
 }

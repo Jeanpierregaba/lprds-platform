@@ -1,10 +1,12 @@
 import uuid
 
 from fastapi import APIRouter, Depends, Query, status
+from fastapi.responses import FileResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
 from app.modules.auth.models import User
+from app.modules.children.schemas import ChildResponse
 from app.modules.parents import service
 from app.modules.parents.dependencies import get_parent as get_current_parent
 from app.modules.parents.schemas import (
@@ -36,6 +38,41 @@ async def list_my_children(
     est chargé en lazy="selectin" sur User, aucune requête supplémentaire.
     """
     return [ChildBrief.model_validate(c) for c in parent.assigned_children]
+
+
+# ⚠️ Déclarées APRÈS `/me/children` mais AVANT `/{parent_id}` : « me » n'est
+# pas un UUID, donc la route générique répondrait 422 si elle passait la
+# première. Le même ordre protège déjà `/me/children` depuis l'origine.
+@router.get("/me/children/{child_id}", response_model=ChildResponse)
+async def get_my_child(
+    child_id: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+    parent: User = Depends(get_current_parent),
+) -> ChildResponse:
+    """La fiche complète d'un de ses enfants — LECTURE SEULE.
+
+    Aucun `PATCH` ne lui fait face, et c'est une décision : une fiche enfant
+    est une donnée de l'établissement, écrite à l'inscription et tenue par
+    lui. Un parent qui constate un écart le signale par la messagerie, qui
+    existe déjà et laisse une trace de qui a demandé quoi — là où un chemin
+    d'écriture ouvert sur du médical n'en laisserait aucune."""
+    return await service.get_my_child(parent, child_id, db)
+
+
+@router.get("/me/children/{child_id}/documents/{document_id}")
+async def download_my_child_document(
+    child_id: uuid.UUID,
+    document_id: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+    parent: User = Depends(get_current_parent),
+) -> FileResponse:
+    """Téléchargement authentifié uniquement — jamais servi en statique."""
+    attachment, path = await service.get_my_child_document(
+        parent, child_id, document_id, db
+    )
+    return FileResponse(
+        path, filename=attachment.filename, media_type=attachment.content_type
+    )
 
 
 @router.post("", response_model=ParentResponse, status_code=status.HTTP_201_CREATED)

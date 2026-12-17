@@ -45,6 +45,10 @@ export const NAV_ITEMS: Record<UserRole, NavItem[]> = {
   staff: [STAFF_DASHBOARD_ITEM, STAFF_SETTINGS_ITEM],
   parent: [
     { labelKey: 'dashboard', href: '/dashboard/parent', icon: LayoutDashboard },
+    // ⚠️ `myChildren` et non `children` : un parent lit « Mes enfants », pas
+    // « Enfants » — le même libellé que l'établissement laisserait croire
+    // qu'il y voit tout le monde.
+    { labelKey: 'myChildren', href: '/dashboard/parent/children', icon: Baby },
     { labelKey: 'reports', href: '/dashboard/parent/reports', icon: FileText },
     { labelKey: 'messaging', href: '/dashboard/parent/messaging', icon: MessageCircle },
     { labelKey: 'gallery', href: '/dashboard/parent/gallery', icon: Images },

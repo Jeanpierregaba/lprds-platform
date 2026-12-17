@@ -212,7 +212,11 @@ export default function ParentDashboardPage() {
                   transition={{ delay: 0.2 + i * 0.06 }}
                 >
                   <div className="relative">
-                  <Link href="/dashboard/parent/reports">
+                  {/* ⚠️ La carte mène à la FICHE de l'enfant, plus à la liste
+                      des rapports : c'est son écran à lui — fiche, présences
+                      du jour et historique — et les rapports ont déjà leur
+                      entrée dans la navigation. */}
+                  <Link href={`/dashboard/parent/children/${child.id}`}>
                     <Card className="group relative overflow-hidden transition hover:-translate-y-0.5 hover:shadow-soft">
                       <div className={cn('pointer-events-none absolute inset-x-0 top-0 h-1.5', tint)} />
                       <CardContent className="flex items-center gap-4 pt-6">

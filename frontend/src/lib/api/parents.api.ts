@@ -1,4 +1,6 @@
 import { apiClient } from './client'
+import { BLOB_REQUEST } from './file-transfer'
+import type { Child } from '@/types/children'
 import type {
   GuardianInvitePayload, GuardianInviteResponse,
   Parent, ParentChildBrief, ParentCreatePayload, ParentListResponse, ParentUpdatePayload,
@@ -7,6 +9,27 @@ import type {
 export const parentsApi = {
   // ── Portail parent ───────────────────────────────────────────
   listMyChildren: () => apiClient.get<ParentChildBrief[]>('/api/v1/parents/me/children'),
+
+  /** La fiche COMPLÈTE d'un de ses enfants — la même que celle de
+   *  l'établissement, médical et observations internes compris.
+   *
+   *  ⚠️ **Lecture seule** : aucun `PATCH` ne lui fait face côté serveur. Un
+   *  parent qui constate un écart le signale par la messagerie, qui laisse
+   *  une trace de qui a demandé quoi. Un enfant qui n'est pas le sien
+   *  renvoie 404, jamais 403. */
+  getMyChild: (childId: string) =>
+    apiClient.get<Child>(`/api/v1/parents/me/children/${childId}`),
+
+  /** Une pièce du dossier d'inscription de son enfant.
+   *
+   *  ⚠️ `BLOB_REQUEST` et non la configuration par défaut : le plafond de 10 s
+   *  d'`apiClient` est juste pour un appel JSON et faux pour un fichier, dont
+   *  la durée dépend de sa taille et du débit (cf. claude.md). */
+  downloadMyChildDocument: (childId: string, documentId: string) =>
+    apiClient.get<Blob>(
+      `/api/v1/parents/me/children/${childId}/documents/${documentId}`,
+      BLOB_REQUEST,
+    ),
 
   list: (params?: {
     search?: string

@@ -1166,8 +1166,9 @@ Certains endpoints ne passent jamais par `require_permission`, par décision :
 - **Socle staff** (`require_roles(STAFF)` seul, scopé au groupe mené) :
   `GET /children/my-group`, `/attendance/daily/my-group`,
   `/gallery/my-uploads`, `/library/educator/books`.
-- **Portails parent** : `/parents/me/children`, `/reports/mine/*`,
-  `/gallery/mine`, `/library/mine/*` (`get_parent`).
+- **Portails parent** : `/parents/me/children` (+ `/me/children/{id}` et ses
+  documents), `/attendance/mine/*`, `/reports/mine/*`, `/gallery/mine`,
+  `/library/mine/*` (`get_parent`).
 - **Notifications push** : self-service (`get_current_user`, ses propres
   abonnements uniquement) — aucune permission `notifications:*` n'est
   nécessaire ; `GET /vapid-public-key` est public (clé publique uniquement).
@@ -1562,6 +1563,8 @@ fiche n'a pas forcément de compte, et un compte parent ne crée pas de guardian
 POST   /api/v1/parents                       # Crée le compte + envoie les identifiants
 POST   /api/v1/parents/from-guardian         # Ouvre un compte à un TUTEUR d'une fiche
                                              #   enfant {guardian_id, nickname, password}
+GET    /api/v1/parents/me/children/{child_id}            # PARENT — la fiche COMPLÈTE, lecture seule
+GET    /api/v1/parents/me/children/{id}/documents/{did}  # PARENT — une pièce du dossier
 GET    /api/v1/parents                       # ?search= &include_inactive= &skip= &limit=
 GET    /api/v1/parents/{id}                  # Détail + enfants assignés
 PATCH  /api/v1/parents/{id}                  # Modifie tout (email inclus)
@@ -1868,6 +1871,110 @@ depuis un email, souvent sur un téléphone.
   transaction est annulée (**503**) — un compte/reset dont les identifiants ne sont
   pas délivrés serait inutilisable. (Cf. `MAIL_SUPPRESS_SEND` pour dev/test.)
 
+### Le portail parent — la fiche de son enfant et ses présences
+
+Demandé par l'utilisateur. Un parent ne voyait de son enfant qu'un nom et un
+matricule, dans les sélecteurs des autres écrans ; pour savoir si son enfant
+était bien arrivé le matin, ou combien de fois il avait manqué, il fallait
+écrire à l'établissement — qui ouvrait le même écran pour lui répondre.
+
+```
+GET /parents/me/children/{child_id}                      # la fiche complète
+GET /parents/me/children/{child_id}/documents/{doc_id}   # une pièce du dossier
+GET /attendance/mine/children?date=                      # le statut du JOUR
+GET /attendance/mine/children/{child_id}/history         # absences, retards, dispenses
+```
+
+⚠️ **Le périmètre est un lien de FILIATION, pas un droit délégué.** Un parent
+ne porte aucune permission `children:read` ni `attendance:*`, et n'en recevra
+jamais : les quatre routes passent par `get_parent`, hors RBAC, comme
+`/reports/mine/*` et `/gallery/mine`. L'appartenance se lit dans
+`parent_children`, déjà chargée sur le compte (`assigned_children`,
+`lazy="selectin"`) — aucune requête de plus.
+
+⚠️ **Un enfant qui n'est pas le sien renvoie 404, JAMAIS 403**, et
+l'établissement est reborné en plus du lien de filiation. Les deux gardes sont
+redondantes, et c'est assumé : un 403 confirmerait que cette fiche existe, et
+le second contrôle couvre le jour où la première requête changera de forme.
+
+#### Le parent voit TOUT — décision explicite
+
+Y compris le médical, **et les observations internes** (`behavioral_notes`,
+`preferences`), qui sont pourtant les notes que l'équipe prend sur l'enfant.
+La question a été posée et tranchée ainsi ; elle est donc **sous test**
+(`test_le_parent_voit_la_fiche_entiere_de_son_enfant`), pour que la réduire un
+jour fasse échouer quelque chose au lieu de passer inaperçu.
+
+⚠️ C'est `ChildResponse`, **la même** que celle servie à l'établissement, pas
+une « vue parent » réduite. Un second schéma serait un miroir libre de
+diverger, et la divergence serait invisible — elle se verrait à la colonne que
+quelqu'un aurait oublié de reporter.
+
+#### LECTURE SEULE — et pourquoi aucun `PATCH` ne fait face
+
+Un parent qui constate un écart le signale par la **messagerie**, qui existe
+déjà et laisse une trace de qui a demandé quoi ; un chemin d'écriture ouvert
+sur des notes médicales n'en laisserait aucune. L'écran ne montre d'ailleurs
+pas des champs désactivés mais une présentation en lecture : un formulaire
+grisé invite à chercher comment le dégriser.
+
+#### Les présences DÉLÈGUENT, elles ne recalculent pas
+
+`get_my_children_daily_status` appelle `get_children_daily_status` (filtrée par
+`child_ids`) et `get_my_child_attendance_history` appelle
+`get_child_attendance_history`, qui emprunte lui-même `_build_export_rows`.
+Les règles en jeu sont trop subtiles pour être rejouées — journée LOCALE et
+non minuit UTC, tolérance de retard, horaire du département, dispense
+nominative **ou** de section, rabotage à aujourd'hui. Un portail qui les
+rejouerait finirait par annoncer au parent autre chose que ce que
+l'établissement lit sur son propre tableau de bord, et l'écart se découvrirait
+dans une conversation avec une famille. Même raisonnement que
+`app/core/links.py`.
+
+Vérifié à l'écran, côte à côte sur le même enfant et la même période : 62 jours
+attendus, 11 présences, 51 absences, 3 retards (1 h 25 cumulées), 2 dispenses
+— les deux écrans, au chiffre près. Et le test exige les deux réponses
+**rigoureusement identiques**, pas seulement cohérentes.
+
+⚠️ **Une liste vide est un cas NORMAL**, pas une erreur : c'est le compte d'un
+parent dont le seul enfant a été désactivé en cours d'année. Le court-circuit
+sur `child_ids` vide évite un `IN ()`.
+
+#### Côté écran
+
+- `/dashboard/parent/children` (liste) et `/dashboard/parent/children/{id}`
+  (six onglets : Infos, Présences, Comportement, Médical, Tuteurs, Documents).
+  Les cartes de l'accueil parent mènent désormais là, et non plus à la liste
+  des rapports.
+- ⚠️ **`AttendanceHistory` est le MÊME composant** que celui de la fiche de
+  l'établissement, avec un `variant` — il a d'ailleurs dû déménager de
+  `app/…/admin/children/[id]/history-tab.tsx` vers
+  `components/dashboard/children/`. Deux copies finiraient par diverger sur un
+  libellé ou un arrondi, c'est-à-dire exactement ce que le serveur s'interdit
+  juste au-dessus.
+- ⚠️ **Pas d'export PDF côté parent** : `GET /attendance/export` est gardé par
+  `attendance:read`. Afficher le bouton donnerait le « bouton visible qui
+  échoue » que le projet s'interdit ailleurs. (Lui ouvrir un export reste à
+  trancher — ce n'est pas un oubli.)
+- ⚠️ **L'en-tête n'est PAS dans une carte.** `.dashboard-view h1` est **blanc**
+  (`globals.css`), parce que le titre d'une page est posé SUR l'image hero :
+  dans une carte crème, le nom de l'enfant sortait blanc sur crème — rapport
+  de contraste **1,06**, illisible. Vu à l'écran ; ni `tsc`, ni le lint, ni le
+  build ne voient une couleur.
+- ⚠️ **Les sous-composants vivent au niveau du MODULE**, jamais dans le corps
+  de la page : une fonction définie à l'intérieur change d'identité à chaque
+  rendu, donc React démonte et remonte tout son sous-arbre — la carte du jour
+  perdrait son état de requête et relancerait son appel au moindre rendu.
+  Défaut introduit puis corrigé en cours de route, et rien ne l'aurait
+  signalé : l'écran s'affiche correctement.
+- ⚠️ **`myChildren` et non `children`** dans la navigation : un parent lit
+  « Mes enfants ». Le libellé de l'établissement laisserait croire qu'il y
+  voit tout le monde.
+
+`tests/e2e/test_parent_child_portal.py` — 9 contrôles, quatre sabotages
+prouvés (garde de filiation de la fiche retirée, filtre `child_ids` retiré,
+garde de filiation de l'historique retirée, portail ouvert à l'admin).
+
 ---
 
 ## Module Personnel (staff)
@@ -2018,6 +2125,12 @@ GET  /api/v1/attendance/children/{child_id}/history  # attendance:read — ?date
                                                   #  (onglet de sa fiche) : jours NOTABLES seulement,
                                                   #  compteurs sur la période entière, rabotée à
                                                   #  aujourd'hui. Même calcul que l'export.
+GET  /api/v1/attendance/mine/children             # PARENT (hors RBAC) — ?date= : statut du jour de
+                                                  #  SES enfants, même réponse que /daily/children
+GET  /api/v1/attendance/mine/children/{child_id}/history  # PARENT — ?date_from= &date_to= :
+                                                  #  RIGOUREUSEMENT la même réponse que la route
+                                                  #  de l'établissement ci-dessus. 404 (jamais 403)
+                                                  #  sur un enfant qui n'est pas le sien.
 GET  /PUT /api/v1/attendance/settings/departments/{department_id}   # attendance:write
 GET  /PUT /api/v1/attendance/settings/general                        # fuseau + horaires staff
 GET  /POST /api/v1/attendance/settings/exemptions                    # ?scope=&include_revoked= — attendance:write
@@ -5565,6 +5678,13 @@ tests/
     │                                    #   parents, retoucher un SOUMIS puis valider
     │                                    #   publie la RETOUCHE, et les plafonds des
     │                                    #   bibliothèques sont réellement posés
+    ├── test_parent_child_portal.py       # le portail parent : la fiche ENTIÈRE de
+    │                                     #   son enfant (observations internes
+    │                                     #   comprises, décision explicite), en
+    │                                     #   lecture seule ; l'enfant d'une autre
+    │                                     #   famille en 404 et jamais 403 ; et le
+    │                                     #   parent lit RIGOUREUSEMENT le même
+    │                                     #   historique que l'établissement
     ├── test_guardian_invitation.py       # ouvrir un compte à un tuteur DEPUIS la
     │                                     #   fiche enfant : le second enfant d'une
     │                                     #   famille rattache au lieu de refuser, la

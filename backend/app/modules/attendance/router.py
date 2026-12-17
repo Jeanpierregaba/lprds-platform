@@ -35,7 +35,7 @@ from app.modules.attendance.schemas import (
     VerifyQrRequest,
     VerifyQrResponse,
 )
-from app.modules.attendance.dependencies import get_staff
+from app.modules.attendance.dependencies import get_parent, get_staff
 from app.modules.auth.models import User
 from app.modules.rbac.dependencies import require_permission
 from app.modules.rbac.models import PermissionCode
@@ -199,6 +199,48 @@ async def get_my_group_daily_status(
     attendance:read requise), scopé au(x) groupe(s) menés par l'educatrice."""
     return await service.get_my_group_daily_status(
         user.id, user.establishment_id, target_date, db
+    )
+
+
+# ── Portail parent (hors RBAC) ───────────────────────────────────
+#
+# ⚠️ Les deux routes vivent sous `/mine/*`, comme les portails parent des
+# rapports, de la galerie et de la bibliothèque. Le segment est DIFFÉRENT de
+# `/children/{child_id}/history`, donc aucune ambiguïté de routage : un
+# parent ne peut pas atteindre la route de l'établissement par cette porte,
+# et l'établissement n'a rien à faire sur celle-ci.
+@router.get("/mine/children", response_model=ChildDailyStatusListResponse)
+async def get_my_children_daily_status(
+    target_date: date_ = Query(alias="date"),
+    db: AsyncSession = Depends(get_db),
+    parent: User = Depends(get_parent),
+) -> ChildDailyStatusListResponse:
+    """« Est-il bien arrivé ce matin ? » — le statut du jour de SES enfants.
+
+    Aucune permission `attendance:*` : le périmètre est un lien de
+    filiation, pas un droit délégué (cf. `dependencies.get_parent`)."""
+    return await service.get_my_children_daily_status(parent, target_date, db)
+
+
+@router.get(
+    "/mine/children/{child_id}/history",
+    response_model=ChildAttendanceHistoryResponse,
+)
+async def get_my_child_attendance_history(
+    child_id: uuid.UUID,
+    date_from: date_ = Query(...),
+    date_to: date_ = Query(...),
+    db: AsyncSession = Depends(get_db),
+    parent: User = Depends(get_parent),
+) -> ChildAttendanceHistoryResponse:
+    """Absences, retards et dispenses d'un de SES enfants (366 j max).
+
+    Exactement la réponse servie à l'établissement pour le même enfant et la
+    même période — un parent qui demande des comptes et l'admin qui lui
+    répond doivent lire le même chiffre. Un enfant qui n'est pas le sien :
+    404, jamais 403."""
+    return await service.get_my_child_attendance_history(
+        parent, child_id, date_from, date_to, db
     )
 
 

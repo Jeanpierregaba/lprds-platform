@@ -524,6 +524,7 @@ async def get_children_daily_status(
     department_id: uuid.UUID | None = None,
     section_id: uuid.UUID | None = None,
     group_ids: list[uuid.UUID] | None = None,
+    child_ids: list[uuid.UUID] | None = None,
 ) -> ChildDailyStatusListResponse:
     filters = [Child.establishment_id == establishment_id, Child.is_active.is_(True)]
     if department_id:
@@ -538,6 +539,13 @@ async def get_children_daily_status(
         if not group_ids:
             return ChildDailyStatusListResponse(date=target_date, total=0, items=[])
         filters.append(Child.group_id.in_(group_ids))
+    if child_ids is not None:
+        # Même court-circuit que `group_ids` : un `IN ()` vide est du SQL
+        # valide mais illisible, et surtout la liste vide est un cas NORMAL
+        # ici — un compte parent dont le seul enfant a été désactivé.
+        if not child_ids:
+            return ChildDailyStatusListResponse(date=target_date, total=0, items=[])
+        filters.append(Child.id.in_(child_ids))
     children = (await db.execute(select(Child).where(*filters))).scalars().all()
 
     tz = await _get_timezone(establishment_id, db)
@@ -599,6 +607,55 @@ async def get_my_group_daily_status(
     ).scalars().all()
     return await get_children_daily_status(
         establishment_id, target_date, db, group_ids=list(led_group_ids)
+    )
+
+
+async def get_my_children_daily_status(
+    parent: User,
+    target_date: date_,
+    db: AsyncSession,
+) -> ChildDailyStatusListResponse:
+    """« Est-il bien arrivé ce matin ? » — statut du jour de SES enfants.
+
+    ⚠️ Délègue à `get_children_daily_status`, jamais un second calcul. Les
+    règles qui décident d'un retard sont nombreuses et subtiles — journée
+    LOCALE et non minuit UTC, tolérance de l'établissement, horaire du
+    département, dispense nominative OU de section — et un portail qui les
+    rejouerait finirait par annoncer au parent autre chose que ce que
+    l'établissement lit sur son propre tableau de bord. C'est le raisonnement
+    de `get_child_attendance_history`, qui emprunte le calcul de l'export
+    pour la même raison.
+
+    Le périmètre se lit dans `parent_children` (`assigned_children`, déjà
+    chargé en `selectin` sur `User`), comme dans les quatre autres portails
+    parent du projet.
+    """
+    child_ids = [c.id for c in parent.assigned_children]
+    return await get_children_daily_status(
+        parent.establishment_id, target_date, db, child_ids=child_ids
+    )
+
+
+async def get_my_child_attendance_history(
+    parent: User,
+    child_id: uuid.UUID,
+    date_from: date_,
+    date_to: date_,
+    db: AsyncSession,
+) -> ChildAttendanceHistoryResponse:
+    """L'historique d'UN de ses enfants — même réponse que pour l'établissement.
+
+    ⚠️ Le lien de filiation est vérifié AVANT tout calcul, et un enfant qui
+    n'est pas le sien renvoie **404, jamais 403** : lui répondre « interdit »
+    confirmerait que cette fiche existe. Même discipline que partout.
+    """
+    if child_id not in {c.id for c in parent.assigned_children}:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=t("errors.common.child_not_found"),
+        )
+    return await get_child_attendance_history(
+        parent.establishment_id, child_id, date_from, date_to, db
     )
 
 

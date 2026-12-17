@@ -32,7 +32,7 @@ import { formatTimeIn, todayLocalIso } from '@/lib/utils/dates'
 import { PillsTabsList, PillsTrigger, TabPanel } from '@/components/dashboard/shared/tabs'
 import { DataTable, DataTableHead, TableSkeletonRows, Td, Th } from '@/components/dashboard/shared/table'
 import { ConfirmDialog } from '@/components/dashboard/shared/dialogs'
-import { StatusBadge } from './status-badge'
+import { StatusBadge } from '@/components/attendance/status-badge'
 import type { AttendanceEvent, DailyStatusValue, PersonType } from '@/types/attendance'
 import { displayName } from '@/lib/utils/display-name'
 

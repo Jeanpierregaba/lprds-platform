@@ -191,6 +191,15 @@ MESSAGES: dict[str, str] = {
     "errors.library.borrow_date_future": "La date de prêt ne peut pas être dans le futur",
     "errors.library.due_before_borrow": "La date de retour est antérieure à la date de prêt",
     "errors.library.book_not_found": "Livre introuvable",
+    "errors.library.book_not_in_child_section": (
+        "Ce livre n'est pas proposé dans la section de cet enfant."
+    ),
+    'errors.library.child_already_borrowing': (
+        'Cet enfant a déjà un livre en cours ou une demande en attente. Un seul livre à la fois.'
+    ),
+    'errors.library.request_not_pending': (
+        "Cette demande n'est plus en attente."
+    ),
     "errors.library.lending_not_found": "Prêt introuvable",
     "errors.library.cover_not_found": "Ce livre n'a pas de couverture",
     # ── menus ─────────────────────────────────────────────

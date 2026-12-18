@@ -22,7 +22,13 @@ export function useNavItems(): NavItem[] {
         ? m.permissions.every((p) => permissions.has(p))
         : m.permissions.some((p) => permissions.has(p))
     )
-    return [STAFF_DASHBOARD_ITEM, ...STAFF_BASELINE_ITEMS, ...modules, STAFF_SETTINGS_ITEM]
+    // Une entrée du socle s'efface devant l'écran de module qui la remplace
+    // — sinon la barre latérale porte deux fois le même libellé, cf.
+    // `supersededBy` (nav-items.ts).
+    const baseline = STAFF_BASELINE_ITEMS.filter(
+      (b) => !b.supersededBy?.some((p) => permissions.has(p))
+    )
+    return [STAFF_DASHBOARD_ITEM, ...baseline, ...modules, STAFF_SETTINGS_ITEM]
   }
 
   return NAV_ITEMS[user.role]

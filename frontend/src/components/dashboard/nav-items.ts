@@ -9,6 +9,27 @@ export interface NavItem {
   labelKey: string
   href:  string
   icon:  LucideIcon
+  /**
+   * ⚠️ Entrée du SOCLE que l'écran de module REMPLACE dès que le membre
+   * porte l'une de ces permissions — sans quoi la barre latérale affiche
+   * DEUX fois le même libellé, vers deux pages différentes.
+   *
+   * Signalé par un établissement : une éducatrice à qui la bibliothèque
+   * avait été confiée « renseignait les livres mais n'arrivait pas à les
+   * éditer ». Elle en voyait deux, « Bibliothèque » et « Bibliothèque »,
+   * même icône, et la PREMIÈRE — le socle, affiché avant les modules — est
+   * le portail en LECTURE SEULE de sa section. Le catalogue, avec ses
+   * boutons Modifier, était derrière la seconde. Rien ne cassait : elle
+   * avait simplement, à chaque retour, une chance sur deux d'atterrir sur
+   * la page qui ne peut rien faire.
+   *
+   * Les deux autres entrées du socle ont été nommées « Mon groupe », « Mes
+   * médias » et « Présence » précisément pour ne pas se confondre avec le
+   * module voisin ; celle de la bibliothèque était restée « Bibliothèque ».
+   * On ne la renomme pas : on la RETIRE, parce que l'écran de module est un
+   * sur-ensemble strict (tout l'établissement, avec filtre par section).
+   */
+  supersededBy?: PermissionCode[]
 }
 
 // Extraits en constantes (plutôt qu'indexés depuis NAV_ITEMS.staff) : la
@@ -70,7 +91,8 @@ export const STAFF_BASELINE_ITEMS: NavItem[] = [
   { labelKey: 'myGroup', href: '/dashboard/staff/my-group', icon: Baby },
   { labelKey: 'myAttendance', href: '/dashboard/staff/attendance', icon: ClipboardCheck },
   { labelKey: 'myMedia', href: '/dashboard/staff/gallery', icon: Images },
-  { labelKey: 'library', href: '/dashboard/staff/library', icon: BookOpen },
+  { labelKey: 'library', href: '/dashboard/staff/library', icon: BookOpen,
+    supersededBy: ['library:read', 'library:write', 'library:lend'] },
 ]
 
 /**

@@ -171,6 +171,15 @@ MESSAGES: dict[str, str] = {
     "errors.library.borrow_date_future": "The loan date cannot be in the future",
     "errors.library.due_before_borrow": "The due date is before the loan date",
     "errors.library.book_not_found": "Book not found",
+    "errors.library.book_not_in_child_section": (
+        "This book is not offered in this child's section."
+    ),
+    'errors.library.child_already_borrowing': (
+        'This child already has a book out or a pending request. One book at a time.'
+    ),
+    'errors.library.request_not_pending': (
+        'This request is no longer pending.'
+    ),
     "errors.library.lending_not_found": "Loan not found",
     "errors.library.cover_not_found": "This book has no cover image",
     # ── menus ─────────────────────────────────────────────

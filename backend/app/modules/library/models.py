@@ -165,13 +165,43 @@ class BookLending(Base):
         nullable=False,
         index=True,
     )
-    # Qui a enregistré le prêt (admin ou bibliothécaire)
-    lent_by_id: Mapped[uuid.UUID] = mapped_column(
+    # Qui a remis le livre (admin ou bibliothécaire).
+    # ⚠️ NULLABLE depuis les demandes de parents : tant qu'une demande n'est
+    # pas confirmée, PERSONNE n'a remis le livre. Y mettre le parent ferait
+    # dire à la colonne le contraire de son nom, et l'écran des prêts
+    # afficherait un parent dans la colonne « enregistré par ».
+    lent_by_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("users.id", ondelete="RESTRICT"),
-        nullable=False,
+        nullable=True,
         index=True,
     )
+
+    # ── Demande d'emprunt posée par un PARENT ───────────────────
+    # Un seul modèle, un statut DÉRIVÉ — jamais une seconde table. Deux
+    # tables, c'est deux endroits où calculer la disponibilité, donc deux
+    # occasions de n'en corriger qu'un. Même discipline que les présences,
+    # dont le statut se calcule à la volée.
+    # NULL sur les trois = le prêt a été saisi directement par le personnel,
+    # chemin historique strictement inchangé.
+    requested_at: Mapped[date | None] = mapped_column(Date, nullable=True)
+    requested_by_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="RESTRICT"),
+        nullable=True,
+        index=True,
+    )
+    confirmed_at: Mapped[date | None] = mapped_column(Date, nullable=True)
+    # Demande retirée par le parent, ou refusée par l'établissement.
+    cancelled_at: Mapped[date | None] = mapped_column(Date, nullable=True)
+
+    # ⚠️ `borrowed_at` et `due_date` d'une demande NON confirmée sont
+    # PROVISOIRES : la contrainte CHECK les veut non nuls, et surtout
+    # l'échéance réelle ne peut se calculer qu'au moment de la remise. Elles
+    # sont donc RECALCULÉES à la confirmation, depuis le jour où le livre
+    # part vraiment. C'est pourquoi aucun rappel ne part sur une demande :
+    # réclamer le retour d'un livre que la famille n'a jamais reçu est le
+    # pire message que ce module puisse envoyer.
     borrowed_at: Mapped[date] = mapped_column(Date, nullable=False)
     due_date: Mapped[date] = mapped_column(Date, nullable=False)
     returned_at: Mapped[date | None] = mapped_column(Date, nullable=True)
@@ -187,7 +217,28 @@ class BookLending(Base):
     establishment: Mapped["Establishment"] = relationship(lazy="selectin")
     book: Mapped["Book"] = relationship(back_populates="lendings", lazy="selectin")
     child: Mapped["Child"] = relationship(lazy="selectin")
-    lent_by: Mapped["User"] = relationship(lazy="selectin")
+    lent_by: Mapped["User | None"] = relationship(
+        lazy="selectin", foreign_keys=[lent_by_id]
+    )
+    requested_by: Mapped["User | None"] = relationship(
+        lazy="selectin", foreign_keys=[requested_by_id]
+    )
+
+    @property
+    def is_pending_request(self) -> bool:
+        """Demande posée, pas encore remise ni annulée.
+
+        Une demande RÉSERVE un exemplaire : sans cela, deux familles
+        demanderaient le dernier exemplaire le même soir et l'une des deux
+        s'entendrait dire non au comptoir, après avoir lu « demande
+        enregistrée » sur son écran.
+        """
+        return (
+            self.requested_at is not None
+            and self.confirmed_at is None
+            and self.cancelled_at is None
+            and self.returned_at is None
+        )
 
 
 class LibrarySettings(Base):

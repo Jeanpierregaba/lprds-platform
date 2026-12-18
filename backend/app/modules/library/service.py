@@ -24,6 +24,7 @@ from app.core import media, storage
 from app.core.config import settings
 from app.core.database import AsyncSession
 from app.core.i18n import Locale, coerce_locale, current_locale, t
+from app.core.people import display_name
 from app.core.translation import (
     TranslationUnavailable,
     remember_correction,
@@ -40,6 +41,7 @@ from app.modules.library.schemas import (
     BookUpdateRequest,
     LendingCreateRequest,
     LendingListResponse,
+    LendingRequestCreate,
     LendingResponse,
     LendingStatus,
     LibrarySettingsResponse,
@@ -75,6 +77,29 @@ async def _first_active_admin(
     )
 
 
+def _holds_a_copy() -> tuple:
+    """Lignes qui IMMOBILISENT un exemplaire.
+
+    ⚠️ Une DEMANDE en attente en immobilise un, au même titre qu'un prêt en
+    cours : sans cela, deux familles réserveraient le dernier exemplaire le
+    même soir et l'une des deux s'entendrait dire non au comptoir, après
+    avoir lu « demande enregistrée » sur son écran.
+
+    ⚠️ Et `returned_at IS NULL` ne suffit PLUS : une demande annulée n'est
+    pas « rendue » — elle n'a jamais été remise — donc sans le second filtre
+    elle retiendrait son exemplaire pour toujours. Le défaut serait
+    silencieux : un catalogue qui s'épuise tout seul, sans qu'aucun livre
+    n'ait quitté l'étagère.
+
+    Un seul endroit pour cette règle, employé par les DEUX compteurs : ils
+    répondent à la même question, l'un pour une liste, l'autre pour un livre.
+    """
+    return (
+        BookLending.returned_at.is_(None),
+        BookLending.cancelled_at.is_(None),
+    )
+
+
 async def _open_lending_counts(
     db: AsyncSession, book_ids: list[uuid.UUID]
 ) -> dict[uuid.UUID, int]:
@@ -85,7 +110,7 @@ async def _open_lending_counts(
         select(BookLending.book_id, func.count())
         .where(
             BookLending.book_id.in_(book_ids),
-            BookLending.returned_at.is_(None),
+            *_holds_a_copy(),
         )
         .group_by(BookLending.book_id)
     )
@@ -96,7 +121,7 @@ async def _open_lending_count(db: AsyncSession, book_id: uuid.UUID) -> int:
     count = await db.scalar(
         select(func.count())
         .select_from(BookLending)
-        .where(BookLending.book_id == book_id, BookLending.returned_at.is_(None))
+        .where(BookLending.book_id == book_id, *_holds_a_copy())
     )
     return count or 0
 
@@ -200,8 +225,20 @@ async def _get_book_or_404(
 
 
 def _lending_status(lending: BookLending) -> tuple[LendingStatus, int | None]:
+    """Le statut est DÉRIVÉ, jamais stocké — comme celui d'une présence.
+
+    L'ordre des tests compte : `cancelled` et `returned` sont des états
+    terminaux et priment sur tout calcul d'échéance ; une demande en attente
+    n'a PAS d'échéance qui court, puisque son `due_date` est provisoire (cf.
+    le modèle). La traiter comme un prêt la ferait apparaître « en retard »
+    pour un livre que personne n'a remis.
+    """
+    if lending.cancelled_at is not None:
+        return LendingStatus.cancelled, None
     if lending.returned_at is not None:
         return LendingStatus.returned, None
+    if lending.is_pending_request:
+        return LendingStatus.requested, None
     overdue_days = (date.today() - lending.due_date).days
     if overdue_days > 0:
         return LendingStatus.overdue, overdue_days
@@ -222,12 +259,18 @@ async def _lending_response(lending: BookLending, db: AsyncSession) -> LendingRe
         child_name=_child_full_name(child),
         child_matricule=child.matricule,
         lent_by_id=lending.lent_by_id,
-        lent_by_name=f"{lending.lent_by.first_name} {lending.lent_by.last_name}".strip(),
+        lent_by_name=display_name(lending.lent_by) if lending.lent_by else None,
         borrowed_at=lending.borrowed_at,
         due_date=lending.due_date,
         returned_at=lending.returned_at,
         status=status_enum,
         overdue_days=overdue_days,
+        requested_at=lending.requested_at,
+        requested_by_name=(
+            display_name(lending.requested_by) if lending.requested_by else None
+        ),
+        confirmed_at=lending.confirmed_at,
+        cancelled_at=lending.cancelled_at,
     )
 
 
@@ -669,14 +712,36 @@ async def list_lendings(
         filters.append(BookLending.book_id == book_id)
     if child_id is not None:
         filters.append(BookLending.child_id == child_id)
+    # ⚠️ `active` et `overdue` doivent écarter les DEMANDES non confirmées et
+    # les lignes annulées, sans quoi : une demande en attente (dont l'échéance
+    # est PROVISOIRE, donc dans le futur) s'afficherait comme un prêt en
+    # cours, et une demande refusée dont la date provisoire est passée
+    # s'afficherait « en retard » — un retard sur un livre que personne n'a
+    # jamais eu. Les deux filtres existaient avant les demandes ; les laisser
+    # tels quels les aurait cassés en silence.
+    confirmed = (
+        BookLending.confirmed_at.is_not(None),
+        BookLending.requested_at.is_(None),
+    )
     if status_filter == "active":
         filters.append(BookLending.returned_at.is_(None))
+        filters.append(BookLending.cancelled_at.is_(None))
+        filters.append(or_(*confirmed))
         filters.append(BookLending.due_date >= date.today())
     elif status_filter == "overdue":
         filters.append(BookLending.returned_at.is_(None))
+        filters.append(BookLending.cancelled_at.is_(None))
+        filters.append(or_(*confirmed))
         filters.append(BookLending.due_date < date.today())
     elif status_filter == "returned":
         filters.append(BookLending.returned_at.is_not(None))
+    elif status_filter == "requested":
+        filters.append(BookLending.requested_at.is_not(None))
+        filters.append(BookLending.confirmed_at.is_(None))
+        filters.append(BookLending.cancelled_at.is_(None))
+        filters.append(BookLending.returned_at.is_(None))
+    elif status_filter == "cancelled":
+        filters.append(BookLending.cancelled_at.is_not(None))
 
     total = await db.scalar(select(func.count()).select_from(BookLending).where(*filters))
     result = await db.execute(
@@ -686,6 +751,7 @@ async def list_lendings(
             selectinload(BookLending.book),
             selectinload(BookLending.child),
             selectinload(BookLending.lent_by),
+            selectinload(BookLending.requested_by),
         )
         .order_by(BookLending.borrowed_at.desc())
         .offset(skip)
@@ -709,6 +775,7 @@ async def return_lending(
             selectinload(BookLending.book),
             selectinload(BookLending.child),
             selectinload(BookLending.lent_by),
+            selectinload(BookLending.requested_by),
         )
     )
     if not lending:
@@ -721,6 +788,210 @@ async def return_lending(
             detail=t("errors.library.already_returned"),
         )
     lending.returned_at = date.today()
+    await db.flush()
+    await db.refresh(lending)
+    return await _lending_response(lending, db)
+
+
+# ── Demandes d'emprunt (parent) ─────────────────────────────────
+async def _lending_or_404(
+    lending_id: uuid.UUID, establishment_id: uuid.UUID, db: AsyncSession
+) -> BookLending:
+    lending = await db.scalar(
+        select(BookLending)
+        .where(
+            BookLending.id == lending_id,
+            BookLending.establishment_id == establishment_id,
+        )
+        .options(
+            selectinload(BookLending.book),
+            selectinload(BookLending.child),
+            selectinload(BookLending.lent_by),
+            selectinload(BookLending.requested_by),
+        )
+    )
+    if not lending:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=t("errors.library.lending_not_found"),
+        )
+    return lending
+
+
+async def _child_has_open_lending(db: AsyncSession, child_id: uuid.UUID) -> bool:
+    """Un enfant a-t-il déjà un livre en cours OU demandé ?
+
+    ⚠️ La limite « un livre à la fois » porte sur l'ENFANT, pas sur le compte
+    parent : c'est l'enfant qui porte le prêt dans le modèle, et une famille
+    de deux enfants doit pouvoir en avoir deux — un chacun.
+
+    ⚠️ Une demande en attente compte, sinon la limite ne tiendrait pas une
+    seconde : il suffirait d'en poser trois d'affilée avant que la première
+    ne soit confirmée.
+    """
+    count = await db.scalar(
+        select(func.count())
+        .select_from(BookLending)
+        .where(BookLending.child_id == child_id, *_holds_a_copy())
+    )
+    return bool(count)
+
+
+async def request_lending(
+    parent: User,
+    payload: LendingRequestCreate,
+    db: AsyncSession,
+) -> LendingResponse:
+    """Un parent réserve un livre pour SON enfant.
+
+    Le prêt n'est pas encore réel : il le devient quand un membre du
+    personnel remet le livre et confirme (`confirm_lending`). C'est
+    l'établissement qui a le livre en main — décision explicite de
+    l'utilisateur, l'alternative « emprunt direct » ayant été écartée.
+    """
+    establishment_id = parent.establishment_id
+    if establishment_id is None:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail=t("errors.common.forbidden")
+        )
+
+    # ⚠️ Le lien de filiation, pas un droit délégué — et 404 jamais 403 :
+    # un 403 confirmerait que cet enfant existe. Même règle que le portail
+    # de la fiche enfant.
+    if payload.child_id not in {c.id for c in parent.assigned_children}:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=t("errors.common.child_not_found"),
+        )
+
+    book = await _get_book_or_404(payload.book_id, establishment_id, db)
+    if not book.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=t("errors.library.book_deactivated"),
+        )
+
+    # ⚠️ Le livre doit être d'une section de CET enfant, pas seulement d'une
+    # section de la fratrie. Le catalogue du parent est déjà scopé ainsi
+    # (`list_parent_books`), mais l'API accepte un `book_id` quelconque : sans
+    # ce contrôle, un parent dont un enfant est en Grande Section pouvait
+    # réserver un livre de GS POUR son cadet de Petite Section, et immobiliser
+    # un exemplaire que l'établissement devrait refuser au comptoir. Le serveur
+    # reste l'autorité ; l'écran ne fait que masquer.
+    child = next(c for c in parent.assigned_children if c.id == payload.child_id)
+    book_section_ids = {s.id for s in book.sections}
+    if child.section_id is None or child.section_id not in book_section_ids:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=t("errors.library.book_not_in_child_section"),
+        )
+
+    if await _child_has_open_lending(db, payload.child_id):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=t("errors.library.child_already_borrowing"),
+        )
+
+    if await _open_lending_count(db, book.id) >= book.total_quantity:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=t("errors.library.no_copy_available"),
+        )
+
+    today = date.today()
+    settings_row = await get_or_create_library_settings(establishment_id, db)
+    lending = BookLending(
+        establishment_id=establishment_id,
+        book_id=book.id,
+        child_id=payload.child_id,
+        # Personne n'a remis le livre : la colonne reste vide jusqu'à la
+        # confirmation, et l'écran des prêts n'affiche donc aucun nom.
+        lent_by_id=None,
+        requested_at=today,
+        requested_by_id=parent.id,
+        # Provisoires, recalculées à la remise (cf. le modèle).
+        borrowed_at=today,
+        due_date=today + timedelta(days=settings_row.default_loan_days),
+    )
+    db.add(lending)
+    await db.flush()
+    await db.refresh(lending)
+    return await _lending_response(lending, db)
+
+
+async def cancel_my_lending_request(
+    parent: User, lending_id: uuid.UUID, db: AsyncSession
+) -> None:
+    """Le parent retire SA demande, tant qu'elle n'a pas été remise."""
+    establishment_id = parent.establishment_id
+    if establishment_id is None:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail=t("errors.common.forbidden")
+        )
+    lending = await _lending_or_404(lending_id, establishment_id, db)
+    # 404 et non 403 sur la demande d'un autre foyer — on ne révèle pas son
+    # existence, comme partout ailleurs.
+    if lending.requested_by_id != parent.id:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=t("errors.library.lending_not_found"),
+        )
+    if not lending.is_pending_request:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=t("errors.library.request_not_pending"),
+        )
+    lending.cancelled_at = date.today()
+    await db.flush()
+
+
+async def confirm_lending(
+    lending_id: uuid.UUID,
+    establishment_id: uuid.UUID,
+    confirmed_by: User,
+    db: AsyncSession,
+) -> LendingResponse:
+    """Le livre change de mains : la demande devient un vrai prêt.
+
+    ⚠️ Les dates sont RECALCULÉES ici, depuis le jour de la remise. Garder
+    celles de la demande ferait courir l'échéance à partir du jour où le
+    parent a cliqué — donc un livre remis une semaine plus tard serait déjà
+    à moitié en retard, et les rappels partiraient sur cette base.
+    """
+    lending = await _lending_or_404(lending_id, establishment_id, db)
+    if not lending.is_pending_request:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=t("errors.library.request_not_pending"),
+        )
+    if not lending.book.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=t("errors.library.book_deactivated"),
+        )
+
+    today = date.today()
+    settings_row = await get_or_create_library_settings(establishment_id, db)
+    lending.confirmed_at = today
+    lending.lent_by_id = confirmed_by.id
+    lending.borrowed_at = today
+    lending.due_date = today + timedelta(days=settings_row.default_loan_days)
+    await db.flush()
+    await db.refresh(lending)
+    return await _lending_response(lending, db)
+
+
+async def decline_lending_request(
+    lending_id: uuid.UUID, establishment_id: uuid.UUID, db: AsyncSession
+) -> LendingResponse:
+    """L'établissement refuse une demande — l'exemplaire est libéré."""
+    lending = await _lending_or_404(lending_id, establishment_id, db)
+    if not lending.is_pending_request:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=t("errors.library.request_not_pending"),
+        )
+    lending.cancelled_at = date.today()
     await db.flush()
     await db.refresh(lending)
     return await _lending_response(lending, db)
@@ -802,6 +1073,17 @@ async def send_due_reminders(
         .where(
             BookLending.establishment_id == establishment_id,
             BookLending.returned_at.is_(None),
+            # ⚠️ JAMAIS une demande non confirmée, ni une ligne annulée.
+            # Leur `due_date` est PROVISOIRE (cf. le modèle) : sans ces deux
+            # filtres, la plateforme réclamerait à une famille le retour d'un
+            # livre qu'on ne lui a jamais remis — et qu'elle a peut-être vu
+            # refuser. C'est le pire message que ce module puisse envoyer, et
+            # il partirait par email ET dans la conversation privée.
+            BookLending.cancelled_at.is_(None),
+            or_(
+                BookLending.confirmed_at.is_not(None),
+                BookLending.requested_at.is_(None),
+            ),
             BookLending.due_date <= cutoff,
             or_(
                 BookLending.last_reminded_on.is_(None),
@@ -904,6 +1186,7 @@ async def list_parent_lendings(
             selectinload(BookLending.book),
             selectinload(BookLending.child),
             selectinload(BookLending.lent_by),
+            selectinload(BookLending.requested_by),
         )
         .order_by(BookLending.borrowed_at.desc())
         .offset(skip)

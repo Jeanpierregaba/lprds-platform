@@ -20,6 +20,7 @@ from app.modules.library.schemas import (
     BookResponse,
     BookUpdateRequest,
     LendingCreateRequest,
+    LendingRequestCreate,
     LendingListResponse,
     LendingResponse,
     LibrarySettingsResponse,
@@ -210,6 +211,36 @@ async def return_lending(
     )
 
 
+# ── Demandes d'emprunt — côté établissement ─────────────────────
+@router.post("/lendings/{lending_id}/confirm", response_model=LendingResponse)
+async def confirm_lending(
+    lending_id: uuid.UUID,
+    current_user: User = Depends(require_library_lend),
+    db: AsyncSession = Depends(get_db),
+) -> LendingResponse:
+    """Le livre est remis à la famille : la demande devient un vrai prêt.
+
+    `library:lend`, comme l'enregistrement d'un prêt — c'est le MÊME geste,
+    simplement amorcé par le parent. Les dates sont recalculées depuis le
+    jour de la remise.
+    """
+    return await library_service.confirm_lending(
+        lending_id, current_user.establishment_id, current_user, db
+    )
+
+
+@router.post("/lendings/{lending_id}/decline", response_model=LendingResponse)
+async def decline_lending_request(
+    lending_id: uuid.UUID,
+    current_user: User = Depends(require_library_lend),
+    db: AsyncSession = Depends(get_db),
+) -> LendingResponse:
+    """Refuse une demande — l'exemplaire réservé est libéré."""
+    return await library_service.decline_lending_request(
+        lending_id, current_user.establishment_id, db
+    )
+
+
 # ── Rappels ─────────────────────────────────────────────────────
 @router.post("/reminders/run", response_model=ReminderResultResponse)
 async def run_reminders(
@@ -242,6 +273,30 @@ async def my_lendings(
     return await library_service.list_parent_lendings(
         current_user, db, skip=skip, limit=limit
     )
+
+
+@router.post("/mine/lendings", response_model=LendingResponse, status_code=201)
+async def request_lending(
+    payload: LendingRequestCreate,
+    current_user: User = Depends(get_parent),
+    db: AsyncSession = Depends(get_db),
+) -> LendingResponse:
+    """Le parent réserve un livre pour l'un de SES enfants.
+
+    Hors RBAC, comme tout `/mine/*` : le périmètre est un lien de filiation,
+    jamais une permission. Un enfant qui n'est pas le sien → 404, jamais 403.
+    """
+    return await library_service.request_lending(current_user, payload, db)
+
+
+@router.delete("/mine/lendings/{lending_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def cancel_my_lending_request(
+    lending_id: uuid.UUID,
+    current_user: User = Depends(get_parent),
+    db: AsyncSession = Depends(get_db),
+) -> None:
+    """Le parent retire sa demande, tant que le livre n'a pas été remis."""
+    await library_service.cancel_my_lending_request(current_user, lending_id, db)
 
 
 # ── Consultation éducatrice (livres de sa section) ──────────────

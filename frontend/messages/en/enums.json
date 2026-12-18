@@ -61,9 +61,11 @@
     "announcement": "Announcement"
   },
   "lendingStatus": {
+    "requested": "Requested",
     "active": "On loan",
     "overdue": "Overdue",
-    "returned": "Returned"
+    "returned": "Returned",
+    "cancelled": "Cancelled"
   },
   "attendanceStatus": {
     "present": "Present",

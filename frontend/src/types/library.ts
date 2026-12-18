@@ -54,10 +54,17 @@ export interface BookUpdatePayload {
   is_active?:      boolean
 }
 
-export type LendingStatus = 'active' | 'overdue' | 'returned'
+export type LendingStatus =
+  | 'requested'  // demande d'un parent, livre pas encore remis
+  | 'active'
+  | 'overdue'
+  | 'returned'
+  | 'cancelled'  // demande retirée par le parent, ou refusée
 
 /** Libellés dans les catalogues (`enums.lendingStatus`). */
-export const LENDING_STATUSES = ['active', 'overdue', 'returned'] as const
+export const LENDING_STATUSES = [
+  'requested', 'active', 'overdue', 'returned', 'cancelled',
+] as const
 
 export interface Lending {
   id:               string
@@ -71,13 +78,25 @@ export interface Lending {
   child_id:         string
   child_name:       string
   child_matricule:  string
-  lent_by_id:       string
-  lent_by_name:     string
+  /** Nuls tant que personne n'a remis le livre (demande en attente). */
+  lent_by_id:       string | null
+  lent_by_name:     string | null
   borrowed_at:      string
   due_date:         string
   returned_at:      string | null
   status:           LendingStatus
   overdue_days:     number | null
+  requested_at:       string | null
+  requested_by_name:  string | null
+  confirmed_at:       string | null
+  cancelled_at:       string | null
+}
+
+/** Ce qu'un PARENT pose : un livre, pour un de SES enfants. Ni date de prêt
+ *  ni échéance — elles n'existent qu'au moment de la remise. */
+export interface LendingRequestPayload {
+  book_id:  string
+  child_id: string
 }
 
 export interface LendingListResponse {

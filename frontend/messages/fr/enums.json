@@ -61,9 +61,11 @@
     "announcement": "Diffusion"
   },
   "lendingStatus": {
+    "requested": "Demandé",
     "active": "En cours",
     "overdue": "En retard",
-    "returned": "Rendu"
+    "returned": "Rendu",
+    "cancelled": "Annulé"
   },
   "attendanceStatus": {
     "present": "Présent",

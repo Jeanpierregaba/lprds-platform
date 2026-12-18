@@ -1154,7 +1154,9 @@ oublier un fait échouer la suite, pas la production.
 Le module Bibliothèque applique le principe fin (pas de garde groupée) :
 `GET /books`, `/books/{id}`, `/lendings` → `library:read` ;
 `POST /books`, `PATCH/DELETE /books/{id}` → `library:write` ;
-`POST /lendings`, `/lendings/{id}/return`, `/reminders/run` → `library:lend`.
+`POST /lendings`, `/lendings/{id}/return`, `/lendings/{id}/confirm`,
+`/lendings/{id}/decline`, `/reminders/run` → `library:lend` — confirmer la
+remise d'une demande, c'est enregistrer un prêt.
 Le rôle socle « Bibliothécaire » porte les 3 (accès complet inchangé) ; un
 rôle partiel (ex. lecture seule) n'ouvre que son geste. Les paramètres
 (`GET/PUT /library/settings`) restent **admin uniquement** (décision testée).
@@ -1168,7 +1170,8 @@ Certains endpoints ne passent jamais par `require_permission`, par décision :
   `/gallery/my-uploads`, `/library/educator/books`.
 - **Portails parent** : `/parents/me/children` (+ `/me/children/{id}` et ses
   documents), `/attendance/mine/*`, `/reports/mine/*`, `/gallery/mine`,
-  `/library/mine/*` (`get_parent`).
+  `/library/mine/*` (`get_parent`) — dont `POST`/`DELETE /library/mine/lendings`,
+  par lesquels un parent réserve un livre et retire sa demande.
 - **Notifications push** : self-service (`get_current_user`, ses propres
   abonnements uniquement) — aucune permission `notifications:*` n'est
   nécessaire ; `GET /vapid-public-key` est public (clé publique uniquement).
@@ -4471,12 +4474,145 @@ DELETE   /api/v1/library/books/{id}/cover               # library:write — 204,
 POST     /api/v1/library/lendings                       # library:lend — {book_id, child_id, borrowed_at?, due_date?}
 GET      /api/v1/library/lendings                       # library:read — ?book_id= &child_id= &status=
 POST     /api/v1/library/lendings/{id}/return           # library:lend (409 si déjà rendu)
+POST     /api/v1/library/lendings/{id}/confirm          # library:lend — la REMISE d'une demande
+POST     /api/v1/library/lendings/{id}/decline          # library:lend — demande refusée
 POST     /api/v1/library/reminders/run                  # library:lend — relances (email + message conversation)
 
 GET    /api/v1/library/mine/books                       # parent — sections des enfants
 GET    /api/v1/library/mine/lendings                    # parent — ses prêts
+POST   /api/v1/library/mine/lendings                    # PARENT — demande {book_id, child_id}
+DELETE /api/v1/library/mine/lendings/{id}               # PARENT — retire SA demande (204)
 GET    /api/v1/library/educator/books                   # staff — livres de sa section (hors RBAC)
 ```
+
+### Le parent RÉSERVE, l'établissement REMET — un seul livre par enfant
+
+Demandé par l'utilisateur : les cartes du catalogue parent étaient inertes, et
+rien ne permettait d'emprunter. Deux décisions ont été prises explicitement, et
+chacune écartait une alternative :
+
+- **une DEMANDE à confirmer**, pas un prêt direct. Un parent ne peut pas se
+  servir lui-même : le prêt ne devient réel qu'au moment où un membre du
+  personnel remet physiquement le livre et le confirme ;
+- **un livre par ENFANT**, pas par compte parent. Une famille de deux enfants
+  peut donc avoir deux livres — un chacun.
+
+#### ⚠️ Le statut est DÉRIVÉ, et il n'y a qu'une seule table
+
+`LendingStatus` gagne `requested` et `cancelled`, calculés depuis les colonnes
+(`requested_at`, `confirmed_at`, `cancelled_at`, `returned_at`, `due_date`) —
+jamais stockés, comme le statut de présence. Une seconde table
+`book_lending_requests` a été écartée : la disponibilité d'un livre se
+calculerait alors à DEUX endroits, donc deux occasions de n'en corriger qu'un.
+
+| Colonne | Ce qu'elle dit |
+|---|---|
+| `requested_at` + `requested_by_id` | un parent a réservé, et lequel |
+| `confirmed_at` + `lent_by_id` | qui a remis le livre, et quand |
+| `cancelled_at` | demande retirée par le parent, ou refusée |
+
+⚠️ **`lent_by_id` est devenu NULLABLE.** Y mettre le parent aurait fait dire à
+la colonne le contraire de son nom : personne n'a prêté quoi que ce soit tant
+que le livre est sur l'étagère.
+
+#### ⚠️ Une demande en attente IMMOBILISE un exemplaire
+
+Sans quoi deux familles réservent le dernier exemplaire le même soir et l'une
+des deux s'entend dire non au comptoir, après avoir lu « demande
+enregistrée ». `_holds_a_copy()` est le prédicat partagé par les deux
+compteurs : `returned_at IS NULL` **ET** `cancelled_at IS NULL`.
+
+⚠️ **Le second test ne pouvait pas être omis** : une demande refusée n'a jamais
+été remise, donc elle n'est pas « rendue » — sur le seul `returned_at`, elle
+garderait son exemplaire pour toujours, et le catalogue se viderait sans qu'un
+livre ait quitté l'étagère.
+
+#### ⚠️ La section de l'ENFANT, pas celle de la fratrie
+
+Le catalogue du parent est scopé aux sections de ses enfants
+(`list_parent_books`), mais l'API accepte un `book_id` quelconque. Sans garde,
+un parent dont l'aîné est en Grande Section pouvait réserver un livre de GS
+**pour son cadet de Petite Section** : une demande qu'on refusera au comptoir,
+après avoir immobilisé un exemplaire. Le serveur reste l'autorité, l'écran ne
+fait que masquer — c'est la règle du projet, et elle manquait ici.
+
+422, et non 404 : le livre existe, et le parent peut légitimement le voir si un
+AUTRE de ses enfants est dans cette section. C'est la combinaison qui est
+invalide, pas le livre.
+
+#### ⚠️ Les dates sont RECALCULÉES à la remise
+
+`borrowed_at` et `due_date` sont obligatoires en base (contrainte CHECK), donc
+une demande en porte de provisoires. Les garder ferait courir l'échéance depuis
+le jour du clic : un parent qui réserve le vendredi et récupère le livre dix
+jours plus tard partirait avec dix jours déjà consommés, rappels compris.
+`confirm_lending` les repose sur le jour de la REMISE.
+
+⚠️ **Côté écran, les deux tableaux affichent « — »** sur une demande : annoncer
+une échéance pour un livre qui n'a pas bougé est exactement ce que le recalcul
+sert à éviter.
+
+#### ⚠️ Aucun rappel sur une demande non confirmée
+
+C'est le pire message que ce module pourrait envoyer : réclamer le retour d'un
+livre jamais remis, par email **et** dans la conversation privée du parent. La
+requête des rappels exclut donc `cancelled_at IS NOT NULL` et les lignes dont
+`requested_at` est posé sans `confirmed_at`.
+
+⚠️ **Aucune reprise de données dans la migration `0745fae3c2cc`, volontairement** :
+`requested_at IS NULL` se lit « prêt saisi directement par le personnel », ce
+que sont précisément toutes les lignes existantes. Une valeur par défaut aurait
+transformé chaque prêt en cours en « demande » et l'aurait retiré des rappels
+en silence.
+
+⚠️ `downgrade()` **supprime les demandes en attente** avant de remettre
+`lent_by_id` NOT NULL — elles n'en ont pas, l'`alter_column` échouerait sur
+elles. Aller-retour vérifié sur la base de développement.
+
+#### Côté écran
+
+- La carte du catalogue parent est un **vrai `<button>`** qui ouvre la fiche
+  (`components/library/book-detail-dialog.tsx`) : couverture agrandissable,
+  description entière en `pre-wrap`, disponibilité, sections, et le geste de
+  réservation. La couverture n'y est pas cliquable séparément — deux éléments
+  interactifs imbriqués ne s'annoncent pas au clavier ni au lecteur d'écran.
+- **Le bouton ne s'affiche que s'il peut aboutir** : plus d'exemplaire, ou
+  chaque enfant déjà servi → la RAISON est écrite à sa place. C'est le « bouton
+  visible qui échoue » que le projet s'interdit ailleurs.
+- Le **sélecteur d'enfant n'apparaît qu'à partir de deux enfants disponibles** :
+  demander de choisir quand il n'y a qu'un choix est un clic pour rien.
+- ⚠️ **Les libellés d'action sont COURTS dans les tableaux.** Mesuré à l'écran :
+  « Retirer ma demande » poussait le tableau parent à 767 px dans une carte de
+  720, et « Livre remis » + « Refuser » poussaient celui de l'admin à 884 —
+  c'est-à-dire que les boutons qu'on vient d'ajouter passaient derrière un
+  défilement horizontal que rien n'annonce. Le tableau parent dit « Retirer »
+  (la ligne donne le contexte), l'admin porte deux boutons-icônes avec leur
+  libellé en `aria-label`. Vérifié à 1440 px, 1024 px et 375 px.
+  ⚠️ Le tableau admin déborde **déjà sans aucune action** à 1024 px (760 px de
+  colonnes pour 720 de carte) : c'est antérieur, et non traité ici.
+
+### ⚠️ Une entrée du SOCLE qui double un écran de module
+
+Signalé par un établissement : une éducatrice à qui la bibliothèque avait été
+confiée « renseignait les livres mais n'arrivait pas à les éditer après ».
+
+Rien n'était cassé côté serveur, et le gating de l'écran de module était juste
+depuis le début (`canWrite` ouvre bien « Modifier » dès `library:write`). Le
+défaut était dans la BARRE LATÉRALE : le socle staff porte une entrée
+« Bibliothèque » vers `/dashboard/staff/library`, et l'écran de module en pose
+une seconde vers `/dashboard/admin/library` — **même libellé, même icône**. Le
+membre en voyait donc deux, et la première — le socle, affiché avant les
+modules — est le portail en LECTURE SEULE de sa section, sans le moindre bouton
+d'édition.
+
+`NavItem.supersededBy` (`components/dashboard/nav-items.ts`) nomme les
+permissions qui effacent l'entrée du socle ; `useNavItems()` l'applique. On ne
+la RENOMME pas, on la retire : l'écran de module est un sur-ensemble strict —
+tout l'établissement, avec un filtre par section.
+
+⚠️ Ce n'est pas propre à la bibliothèque : toute entrée du socle qu'un module
+redouble doit porter `supersededBy`, faute de quoi le même défaut se reproduira
+avec un autre libellé.
 
 ### Couverture d'un livre — l'écriture est RBAC, la lecture ne peut pas l'être
 
@@ -5724,6 +5860,12 @@ tests/
     │                                     #   borne de pagination alignée sur le reste de l'API,
     │                                     #   et l'anti-doublon des rappels PERSISTÉ quand c'est le
     │                                     #   beat qui déclenche (la tâche commite elle-même)
+    ├── test_library_requests.py         # le parent RÉSERVE : une demande immobilise
+    │                                    #   un exemplaire, l'annulation le rend, aucun
+    │                                    #   rappel sur un livre jamais remis, les dates
+    │                                    #   courent depuis la REMISE, un enfant n'a qu'un
+    │                                    #   livre à la fois, et un livre d'une AUTRE
+    │                                    #   section que la sienne est refusé
     ├── test_library_cover.py            # couverture d'un livre : QUI la voit — gestion,
     │                                    #   parent et éducatrice par trois portes, et
     │                                    #   personne d'autre ; vignette, remplacement qui

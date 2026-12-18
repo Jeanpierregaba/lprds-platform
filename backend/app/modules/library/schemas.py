@@ -74,9 +74,24 @@ class LendingCreateRequest(BaseModel):
 
 
 class LendingStatus(StrEnum):
-    active = "active"      # prêt en cours, échéance pas encore dépassée
-    overdue = "overdue"    # prêt en cours, échéance dépassée
-    returned = "returned"  # rendu
+    # Demande posée par un parent, pas encore remise. L'exemplaire est
+    # RÉSERVÉ, mais aucune échéance ne court et aucun rappel ne part.
+    requested = "requested"
+    active = "active"        # prêt en cours, échéance pas encore dépassée
+    overdue = "overdue"      # prêt en cours, échéance dépassée
+    returned = "returned"    # rendu
+    cancelled = "cancelled"  # demande retirée par le parent, ou refusée
+
+
+class LendingRequestCreate(BaseModel):
+    """Ce qu'un PARENT pose : un livre, pour un de SES enfants.
+
+    Ni `borrowed_at` ni `due_date` — elles n'existent qu'au moment où le
+    livre change de mains, et c'est l'établissement qui le sait.
+    """
+
+    book_id: uuid.UUID
+    child_id: uuid.UUID
 
 
 class LendingResponse(BaseModel):
@@ -91,13 +106,19 @@ class LendingResponse(BaseModel):
     child_id: uuid.UUID
     child_name: str
     child_matricule: str
-    lent_by_id: uuid.UUID
-    lent_by_name: str
+    # Nuls tant que personne n'a remis le livre (demande en attente).
+    lent_by_id: uuid.UUID | None = None
+    lent_by_name: str | None = None
     borrowed_at: date
     due_date: date
     returned_at: date | None
     status: LendingStatus
     overdue_days: int | None
+    # ── Demande d'emprunt ───────────────────────────────────────
+    requested_at: date | None = None
+    requested_by_name: str | None = None
+    confirmed_at: date | None = None
+    cancelled_at: date | None = None
 
 
 class LendingListResponse(BaseModel):
